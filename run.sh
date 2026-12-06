@@ -15,6 +15,6 @@ source venv/bin/activate
 echo "Installing requirements..."
 pip install -r requirements.txt
 
-# Launch the script
+# Launch the script (forwards any CLI arguments if provided)
 echo "Starting Image Editor..."
-python3 main.py
+python3 main.py "$@"

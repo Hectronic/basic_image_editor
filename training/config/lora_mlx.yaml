@@ -1,0 +1,23 @@
+# Configuración LoRA para Apple Silicon (mlx-lm) — mismo dataset ChatML que CUDA
+# Uso desde training/:
+#   python3 -m mlx_lm.lora --config config/lora_mlx.yaml
+model: "Qwen/Qwen2.5-0.5B-Instruct"
+train: true
+data: "./data"
+fine_tune_type: "lora"
+batch_size: 2
+iters: 260
+val_batches: 4
+learning_rate: 1e-4
+steps_per_report: 10
+steps_per_eval: 50
+save_every: 100
+adapter_path: "./outputs/photo-assistant-0.5b-mlx"
+max_seq_length: 1536
+grad_checkpoint: true
+
+lora_parameters:
+  rank: 16
+  alpha: 32
+  dropout: 0.05
+  scale: 2.0

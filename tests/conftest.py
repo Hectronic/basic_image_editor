@@ -16,6 +16,23 @@ from PIL import Image
 # Ensure src is in python path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+@pytest.fixture(autouse=True)
+def isolate_custom_presets_path(tmp_path, monkeypatch):
+    """Prevents pytest from writing test custom presets or chat feedback logs into real user files."""
+    from src.processing import chat_feedback_store, preset_engine
+
+    monkeypatch.setattr(
+        preset_engine,
+        "CUSTOM_PRESETS_PATH",
+        str(tmp_path / "test_custom_presets.json"),
+    )
+    monkeypatch.setattr(
+        chat_feedback_store,
+        "DEFAULT_FEEDBACK_LOG_PATH",
+        str(tmp_path / "test_user_feedback.jsonl"),
+    )
+
+
 @pytest.fixture
 def sample_image():
     """Returns a simple red 100x100 RGB image."""

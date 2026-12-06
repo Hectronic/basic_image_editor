@@ -25,4 +25,25 @@ build/
 .pytest_cache
 
 # Logs
+log/.coverage
 log/
+
+# Embedded GGUF Model Weights (auto-downloaded on demand from GitHub Releases / HF into models/)
+models/*.gguf
+models/*.part
+
+# Legacy one-off personal photo session scripts at repo root (replaced by portable ./reveal.sh CLI)
+/scripts/
+
+# Fine-Tuning Pipeline Outputs, Tools, Personal Feedback Logs & Isolated Envs (never commit large weights or private logs)
+training/outputs/
+training/.venv/
+training/.venv-mlc/
+training/.venv-mlx/
+training/.tools/
+training/data/user_feedback.jsonl
+training/data/user_feedback.jsonl.tmp
+*.gguf
+*.safetensors
+*.bin
+*.tar.gz

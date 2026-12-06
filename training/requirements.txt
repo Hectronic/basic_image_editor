@@ -1,0 +1,14 @@
+# Dependencias aisladas para entrenamiento QLoRA CUDA 12.4, fusión FP16 y exportación GGUF
+# Instalar en training/.venv con:
+#   pip install --extra-index-url https://download.pytorch.org/whl/cu124 -r training/requirements.txt
+torch==2.6.0+cu124
+transformers>=4.46.0,<5
+datasets>=3.0.0
+peft>=0.13.0
+trl>=0.12.0,<0.20
+bitsandbytes>=0.44.0
+accelerate>=1.0.0
+sentencepiece>=0.2.0
+protobuf>=4.25.0
+gguf>=0.10.0
+cmake>=3.28.0

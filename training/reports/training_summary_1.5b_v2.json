@@ -1,0 +1,15 @@
+{
+  "base_model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "train_examples": 953,
+  "valid_examples": 106,
+  "epochs": 2,
+  "lr": 0.00015,
+  "lora_r": 16,
+  "lora_alpha": 32,
+  "max_length": 1536,
+  "train_loss": 0.5083,
+  "eval_loss": 0.03065,
+  "elapsed_seconds": 4254.0,
+  "peak_vram_gb": 4.5,
+  "gpu": "NVIDIA GeForce RTX 3060 Laptop GPU"
+}

@@ -1,0 +1,327 @@
+{
+  "version": "3.0",
+  "author": "Hector Alvarez — Biblioteca de Presets RAW 16-bit (Sony a6000) — Motor Nativo 24MP Float32",
+  "reglas_globales_siempre_activas": {
+    "exposicion_luminosa": "Nunca subexponer; usar levantamiento gamma en medios tonos (ev +0.20 a +0.44) + apertura de sombras con protección de negros puros (toe-guard) + dodge radial selectivo en rostros/sujetos principales.",
+    "reduccion_ruido_sin_perdida_resolucion": "Motor nativo 24MP en punto flotante 32-bit sin cuantización previa a 8-bit ni submuestreo a media resolución (nunca w//2). A ISO <= 400: FBDD Off y cero suavizado en luminancia (solo limpieza de croma guiada por Y). A ISO >= 640: NLM a resolución completa 1:1 aplicado como residuo en gamma perceptual sobre float32.",
+    "proteccion_colores_no_quemados": "Compresión soft-knee en canal rojo/magenta (red_tame=0.18..0.46) y roll-off de altas luces (highlight_rolloff=0.12..0.28) sobre >0.56. En escenas con rojos intensos bajo focos (ej. DSC05366), cargar RAW con no_auto_bright=True y HighlightMode.Blend.",
+    "enfoque_optico_selectivo": "Enfoque nativo 1:1 de doble frecuencia (r_fino=0.75, r_medio=1.65) con umbral (coring) y suelo de sombras adaptados al ISO real EXIF para preservar pelo, barbas, pestañas y microtexturas sin amplificar ruido."
+  },
+  "presets_destacados_seleccion": {
+    "electric_chroma_hd": {
+      "id": "m3_experimental_electric_chroma",
+      "nombre": "★ DESTACADO 1: Electric Chroma HD (Zafiro & Oro Eléctrico)",
+      "destacado": true,
+      "frecuencia_en_seleccion": "6 de 9 fotos en seleccion/ (DSC05213, DSC05232, DSC05321, DSC05379, DSC05402, DSC05440)",
+      "ideal_para": "Escenas nocturnas, conciertos, velas, retratos dramáticos, trenes en movimiento y contraluces.",
+      "parametros": {
+        "wb_shift": [1.00, 0.99],
+        "denoise": {"chroma_strength": 30, "luma_strength": 24, "nlm_h": 11},
+        "clarity": 0.42,
+        "dehaze": 0.18,
+        "tone": {
+          "ev": 0.28,
+          "shadows": 0.44,
+          "highlights": -0.22,
+          "blacks": -0.018,
+          "contrast": 0.28
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.025, -0.002, 0.038],
+          "highlight_rgb": [0.032, 0.014, -0.020],
+          "vibrance": 0.36,
+          "saturation": 0.06
+        },
+        "gamut_protection": {"red_tame": 0.22, "highlight_rolloff": 0.12},
+        "specular_glow": {
+          "enabled": true,
+          "threshold": 0.78,
+          "strength": 0.14,
+          "tint": [1.0, 0.78, 0.45],
+          "radius": 29
+        },
+        "vignette": {"strength": 0.20, "feather": 0.82},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.54, "medium_amount": 0.26}
+      }
+    },
+    "editorial_viva_intima_hd": {
+      "id": "m2_editorial_viva_encuadre_alt",
+      "nombre": "★ DESTACADO 2: Editorial Contemporánea Viva & Anti-Quemado (Encuadre Íntimo)",
+      "destacado": true,
+      "frecuencia_en_seleccion": "2 de 9 fotos en seleccion/ (DSC05230, DSC05366)",
+      "ideal_para": "Retratos cercanos, miradas expresivas, ofrendas con velas y escenas con telas rojas/doradas propensas a saturarse.",
+      "parametros": {
+        "wb_shift": [0.98, 1.01],
+        "unclipped_raw_when_high_red": true,
+        "denoise": {"chroma_strength": 34, "luma_strength": 28, "nlm_h": 13},
+        "clarity": 0.38,
+        "dehaze": 0.18,
+        "tone": {
+          "ev": 0.32,
+          "shadows": 0.48,
+          "highlights": -0.22,
+          "blacks": -0.015,
+          "contrast": 0.26
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.010, 0.006, 0.016],
+          "highlight_rgb": [0.014, 0.008, -0.008],
+          "vibrance": 0.26,
+          "saturation": 0.02
+        },
+        "gamut_protection": {"red_tame": 0.30, "highlight_rolloff": 0.20},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.16, "feather": 0.84},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.54, "medium_amount": 0.26}
+      }
+    },
+    "moderna_definida_hd": {
+      "id": "m1_moderna_definida_HD",
+      "nombre": "★ DESTACADO 3: Moderna Ultra-Definida HD (Documental Limpio)",
+      "destacado": true,
+      "frecuencia_en_seleccion": "1 de 9 fotos en seleccion/ (DSC05436)",
+      "ideal_para": "Fotografía documental diurna, trenes, arquitectura, paisajes urbanos y máxima fidelidad cromática sin grano.",
+      "parametros": {
+        "wb_shift": [1.01, 0.99],
+        "denoise": {"chroma_strength": 22, "luma_strength": 16, "nlm_h": 8},
+        "clarity": 0.38,
+        "dehaze": 0.16,
+        "tone": {
+          "ev": 0.26,
+          "shadows": 0.46,
+          "highlights": -0.22,
+          "blacks": -0.015,
+          "contrast": 0.24
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.006, 0.002, 0.010],
+          "highlight_rgb": [0.008, 0.006, -0.004],
+          "vibrance": 0.32,
+          "saturation": 0.06
+        },
+        "gamut_protection": {"red_tame": 0.18, "highlight_rolloff": 0.10},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.14, "feather": 0.86},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.54, "medium_amount": 0.26}
+      }
+    }
+  },
+  "otros_presets_coleccion": {
+    "selectivo_platino_hd": {
+      "id": "m4_experimental_selectivo_platino",
+      "nombre": "Experimental Aislamiento Cromático & Platino Líquido HD",
+      "destacado": false,
+      "ideal_para": "Destacar sujetos rojos/dorados/cálidos (saris, velas, campanas de bronce) sobre un fondo monocromo frío de platino.",
+      "parametros": {
+        "wb_shift": [1.00, 0.99],
+        "denoise": {"chroma_strength": 30, "luma_strength": 24, "nlm_h": 11},
+        "clarity": 0.44,
+        "dehaze": 0.18,
+        "tone": {
+          "ev": 0.28,
+          "shadows": 0.46,
+          "highlights": -0.22,
+          "blacks": -0.018,
+          "contrast": 0.28
+        },
+        "selective_chromatic_pop": {
+          "enabled": true,
+          "warm_boost": 1.18,
+          "cool_desat": 0.80,
+          "platinum_tint": [-0.008, 0.002, 0.014]
+        },
+        "gamut_protection": {"red_tame": 0.22, "highlight_rolloff": 0.12},
+        "vignette": {"strength": 0.18, "feather": 0.82},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.56, "medium_amount": 0.28}
+      }
+    },
+    "clasica_documental_reportaje": {
+      "id": "v1_clasica_documental",
+      "nombre": "Clásica Documental Editorial (Serie Tren / Reportaje)",
+      "destacado": false,
+      "ideal_para": "Reportaje general en exterior, manteniendo colores naturales y atmósfera.",
+      "parametros": {
+        "wb_shift": [1.03, 0.96],
+        "denoise": {"chroma_strength": 12, "luma_strength": 4, "nlm_h": 0},
+        "clarity": 0.38,
+        "dehaze": 0.28,
+        "tone": {
+          "ev": 0.22,
+          "shadows": 0.42,
+          "highlights": -0.18,
+          "blacks": -0.012,
+          "contrast": 0.24
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.008, 0.008, 0.012],
+          "highlight_rgb": [0.025, 0.015, -0.015],
+          "vibrance": 0.36,
+          "saturation": 0.10
+        },
+        "vignette": {"strength": 0.15, "feather": 0.86},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.45, "medium_amount": 0.20}
+      }
+    },
+    "kodachrome_64_cine": {
+      "id": "v2_creativa_kodachrome_cine",
+      "nombre": "Creativa Kodachrome 64 / Cine Cálido",
+      "destacado": false,
+      "ideal_para": "Estética nostálgica cálida en exteriores diurnos y barridos de trenes (grano desactivado o muy sutil).",
+      "parametros": {
+        "wb_shift": [1.03, 0.96],
+        "denoise": {"chroma_strength": 16, "luma_strength": 10, "nlm_h": 6},
+        "clarity": 0.34,
+        "dehaze": 0.26,
+        "tone": {
+          "ev": 0.26,
+          "shadows": 0.45,
+          "highlights": -0.15,
+          "blacks": 0.012,
+          "contrast": 0.28
+        },
+        "color_grading": {
+          "shadow_rgb": [0.018, 0.006, -0.020],
+          "highlight_rgb": [0.050, 0.028, -0.030],
+          "vibrance": 0.40,
+          "saturation": 0.10
+        },
+        "vignette": {"strength": 0.20, "feather": 0.82},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.48, "medium_amount": 0.22}
+      }
+    },
+    "cinestill_800t_halacion": {
+      "id": "v3_creativa_cinestill_800T",
+      "nombre": "CineStill 800T Nocturno & Halación Cálida",
+      "destacado": false,
+      "ideal_para": "Tomas nocturnas con luces puntuales o velas donde se busca contraste teal/ámbar y halo cálido en las llamas.",
+      "parametros": {
+        "wb_shift": [1.01, 0.98],
+        "denoise": {"chroma_strength": 28, "luma_strength": 20, "nlm_h": 10},
+        "clarity": 0.36,
+        "dehaze": 0.12,
+        "tone": {
+          "ev": 0.26,
+          "shadows": 0.45,
+          "highlights": -0.20,
+          "blacks": 0.010,
+          "contrast": 0.28
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.022, 0.008, 0.032],
+          "highlight_rgb": [0.045, 0.022, -0.025],
+          "vibrance": 0.26,
+          "saturation": 0.0
+        },
+        "specular_glow": {
+          "enabled": true,
+          "threshold": 0.68,
+          "strength": 0.24,
+          "tint": [1.0, 0.58, 0.22],
+          "radius": 33
+        },
+        "vignette": {"strength": 0.22, "feather": 0.78},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.48, "medium_amount": 0.22}
+      }
+    },
+    "blancoynegro_platino_hd": {
+      "id": "v4_blancoynegro_platino_hd",
+      "nombre": "Blanco y Negro Platino Puro HD (Sin Grano)",
+      "destacado": false,
+      "ideal_para": "Monocromo contemporáneo de alto microcontraste y negros profundos sin ruido.",
+      "parametros": {
+        "wb_shift": [1.00, 1.00],
+        "denoise": {"chroma_strength": 28, "luma_strength": 22, "nlm_h": 10},
+        "clarity": 0.56,
+        "dehaze": 0.24,
+        "bw_conversion": {
+          "enabled": true,
+          "channel_weights": [0.50, 0.38, 0.12],
+          "sepia_tint": [0.006, 0.004, -0.003]
+        },
+        "tone": {
+          "ev": 0.28,
+          "shadows": 0.45,
+          "highlights": -0.15,
+          "blacks": -0.020,
+          "contrast": 0.36
+        },
+        "vignette": {"strength": 0.22, "feather": 0.80},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.58, "medium_amount": 0.30}
+      }
+    },
+    "natgeo_wildlife_hd": {
+      "id": "v5_natgeo_wildlife_hd",
+      "nombre": "Documental de Naturaleza (National Geographic Wildlife HD)",
+      "destacado": false,
+      "ideal_para": "Fauna salvaje, primates, aves y naturaleza urbana con texturas ultra nítidas de pelaje/corteza, verdes profundos orgánicos y contraste editorial.",
+      "parametros": {
+        "wb_shift": [1.04, 0.97],
+        "denoise": {"chroma_strength": 24, "luma_strength": 18, "nlm_h": 9},
+        "clarity": 0.44,
+        "dehaze": 0.22,
+        "tone": {
+          "ev": 0.24,
+          "shadows": 0.46,
+          "highlights": -0.24,
+          "blacks": -0.022,
+          "contrast": 0.30
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.008, 0.004, 0.006],
+          "highlight_rgb": [0.016, 0.010, -0.010],
+          "vibrance": 0.30,
+          "saturation": 0.04
+        },
+        "gamut_protection": {"red_tame": 0.20, "highlight_rolloff": 0.14},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.24, "feather": 0.80},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.62, "medium_amount": 0.28}
+      }
+    },
+    "bbc_earth_golden_canopy": {
+      "id": "v6_bbc_earth_golden_canopy",
+      "nombre": "Documental Fauna Luz Dorada (BBC Earth / Dosel Cálido)",
+      "destacado": false,
+      "ideal_para": "Estética cinematográfica de documental de naturaleza con luz cálida de dosel, sombras verde-bosque sutiles y volumen atmosférico.",
+      "parametros": {
+        "wb_shift": [1.08, 0.94],
+        "denoise": {"chroma_strength": 26, "luma_strength": 20, "nlm_h": 10},
+        "clarity": 0.38,
+        "dehaze": 0.18,
+        "tone": {
+          "ev": 0.26,
+          "shadows": 0.48,
+          "highlights": -0.20,
+          "blacks": -0.014,
+          "contrast": 0.26
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.012, 0.006, 0.002],
+          "highlight_rgb": [0.022, 0.012, -0.014],
+          "vibrance": 0.28,
+          "saturation": 0.03
+        },
+        "gamut_protection": {"red_tame": 0.22, "highlight_rolloff": 0.16},
+        "specular_glow": {
+          "enabled": true,
+          "threshold": 0.82,
+          "strength": 0.10,
+          "tint": [1.0, 0.86, 0.60],
+          "radius": 27
+        },
+        "vignette": {"strength": 0.26, "feather": 0.78},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.56, "medium_amount": 0.26}
+      }
+    }
+  }
+}

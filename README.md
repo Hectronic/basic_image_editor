@@ -7,11 +7,15 @@ I don't want to use GIMP for simple tasks, nor do I aspire for this to be a GIMP
 
 ## Features
 
--   **Responsive Canvas**: viewing and editing images.
--   **File Operations**: Open and save images.
--   **Transformations**: Rotate and flip images.
--   **Crop Tool**: Easy-to-use cropping functionality.
--   **Adjustments**: Brightness, contrast, and saturation controls.
+-   **Responsive Canvas & Multi-Tab Studio**: View and edit multiple photos simultaneously with multi-level Undo/Redo history.
+-   **16-bit Camera RAW Developer v3.0 (Native 24MP `float32`)**: Native support for `.ARW`, `.CR2`, `.CR3`, `.NEF`, `.DNG`, `.RAF`, `.ORF` with `AHD` demosaicing, EXIF ISO-adaptive `FBDD`, 16-bit (`65,536`-level) zero-banding tone curves, pure `float32` YCbCr guided + 1:1 residual NLM denoise, dual-scale ISO-aware HD sharpening, and full native sensor resolution export (`JPEG q=96 4:4:4`).
+-   **Headless Batch & Session CLI**: Develop single photos or full RAW sessions from the command line without GUI via `./reveal.sh` or `python3 main.py` (`reveal`, `plan`, `redevelop-crops`, `presets`), supporting `--ids` selection, auto-straightening, multi-crop JSON recipes, 1:1 Instagram crops, contact sheets, and SIFT sub-pixel re-development from original RAWs.
+-   **Unified Studio Preset Gallery (100% GUI + CLI Parity)**: All 10 curated v3.0 studio presets (`Electric Chroma HD`, `Moderna Definida HD`, `Editorial Viva HD`, `Kodachrome 64 Cine`, `Blanco y Negro Platino HD`, `CineStill 800T Halación`, `Desaturado Selectivo Platino`, `Clásica Documental / Reportaje`, `NatGeo Wildlife HD`, `BBC Earth Golden Canopy`) sharing the exact `presets_catalog.json` `float32` engine (clarity/dehaze, split-toning, vibrance, specular glow, vignette, ISO-aware sharpening), live thumbnails, 0–100% intensity slider, and custom preset persistence.
+-   **Studio GUI Controls**: Fine straightening (`±15°` Lanczos4 + 1-click `📏 Enderezar` auto-horizon), Clarity, Dehaze, Vibrance, and a built-in `📂 Lote RAW` dialog to run full 24MP batch sessions directly from the desktop UI.
+-   **Smart Reveal Assistant**: Automatic histogram & scene analysis, 1-click Auto-Develop (`Ctrl+R`), Saliency-Guided 1:1 Square Crop for Instagram, and AI/C2PA Steganographic Watermark & Swirl Cleaner.
+-   **100% Embedded Local Qwen AI Chat V2 (`1.5B Foto v2` / `0.5B Foto v2` / `0.5B` / `1.5B`)**: First-class in-process conversational assistant (`💬 Chat IA`, `Ctrl+Shift+I`, powered by `llama-cpp-python` with zero Ollama or external daemons) supporting multi-command JSON V2 editing (10 presets, 13 v3.0 sliders, horizon straightening, `1:1`/`4:5`/`5:4`/`3:2`/`2:3`/`16:9`/`9:16` smart crops, normalized crops, 90°/180° rotations, flips, undo/redo, and custom preset creation), quick-prompt chips, applied-change badges, optional JSON inspector, local `👍`/`👎` feedback logging, and automatic on-demand download of the fine-tuned V2 GGUF models from GitHub Releases ([`models-v2`](https://github.com/Hectronic/basic_image_editor/releases/tag/models-v2)).
+-   **Portable Local Fine-Tuning Pipeline (`training/`)**: End-to-end V2 synthetic dataset generation (1,059 validated examples + 60 disjoint holdout cases), local `👍` feedback ingestion (`user_feedback.jsonl`), 6 GB VRAM QLoRA training (`ChunkedSFTTrainer` + thermal safety guard), Apple Silicon MLX config, CPU FP16 merging, `Q4_K_M` GGUF export, one-command `./training/scripts/train_v2.sh`, and holdout benchmarking (see [`training/README.md`](training/README.md)).
+-   **Transformations, Annotations & AI Background Removal**: Rotate, flip, crop, vector shapes (pen, line, arrow, rect, circle, text), and asynchronous `rembg` background removal.
 -   **Dark Theme**: Modern and clean user interface.
 
 ## Screenshots
@@ -50,11 +54,36 @@ If you prefer to run it manually:
     python3 main.py
     ```
 
+### Command-Line Batch Development (CLI)
+
+You can develop single photos or full RAW sessions headlessly at native 24MP `float32` resolution using `./reveal.sh` (or `python3 main.py <subcommand>`):
+
+```bash
+# 1. List available presets
+./reveal.sh presets
+
+# 2. Develop selected photos with full session layout (tal cual, presets, 1:1 IG, contact sheets, RAWs)
+./reveal.sh reveal ../sesiones/2026-12-04_mercados_pescados_verduras \
+  --ids 5745 5746 5769 5853 \
+  --presets auto \
+  --auto-straighten \
+  --session-layout \
+  --workers 3
+
+# 3. Generate an editable JSON session recipe and run it
+./reveal.sh plan ../sesiones/my_raw_session -o session_recipe.json
+./reveal.sh reveal --recipe session_recipe.json --session-layout --workers 3
+
+# 4. Recover exact sub-pixel crop/rotation from existing JPGs (SIFT + NCC) and re-render from RAW
+./reveal.sh redevelop-crops ../sesiones/2026-11-22_parque_monos/seleccion_mejores/DSC05500_especial \
+  --raw-dir ../sesiones/2026-11-22_parque_monos \
+  --dry-run
+```
+
 ## Requirements
 
 -   Python 3.10+
--   PyQt6
--   Pillow
+-   Core dependencies in [`requirements.txt`](requirements.txt): `PyQt6`, `Pillow`, `numpy`, `opencv-python`, `rawpy`, `llama-cpp-python`, `rembg`, `onnxruntime`, `pytest`, `pytest-qt`
 
 ## License
 
