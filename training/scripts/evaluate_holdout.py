@@ -283,7 +283,7 @@ def evaluate_model(model_path: Path, holdout_rows: list[dict[str, Any]], use_jso
 def main() -> None:
     parser = argparse.ArgumentParser(description="Benchmark holdout V2 Base vs Fine-Tuned (GGUF).")
     parser.add_argument("--base-model", default="models/qwen2.5-1.5b-instruct.gguf")
-    parser.add_argument("--ft-model", default="models/qwen2.5-1.5b-photo-v2.gguf")
+    parser.add_argument("--ft-model", default="models/lumen-robusta.gguf")
     parser.add_argument("--holdout", default="training/data/test_holdout.jsonl")
     parser.add_argument("--out-json", default="training/outputs/eval_holdout_v2.json")
     parser.add_argument("--json-grammar", action="store_true")

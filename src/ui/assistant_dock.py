@@ -30,6 +30,7 @@ from PyQt6.QtCore import Qt, QThread, QUrl, pyqtSignal
 from src.processing.chat_feedback_store import ChatFeedbackStore
 from src.processing.preset_engine import get_preset_metadata
 from src.processing.llm_chat_agent import (
+    get_model_display_name,
     get_model_status,
     list_embedded_qwen_models,
     query_qwen_agent,
@@ -222,10 +223,10 @@ class RevealAssistantDock(QDockWidget):
 
         layout.addLayout(grid)
 
-        # --- Conversational 100% Local Qwen AI Chat Section ---
+        # --- Conversational 100% Local Lumen AI Chat Section ---
         chat_header_row = QHBoxLayout()
         chat_header_row.setSpacing(6)
-        chat_lbl = QLabel("💬 Chat IA Local")
+        chat_lbl = QLabel("💬 Lumen IA Local")
         chat_lbl.setStyleSheet("font-weight: 600; font-size: 12px; color: #e6edf3;")
         chat_header_row.addWidget(chat_lbl)
         chat_header_row.addStretch()
@@ -255,7 +256,9 @@ class RevealAssistantDock(QDockWidget):
 
         self.model_combo = QComboBox()
         self.model_combo.setToolTip(
-            "Modelo GGUF ejecutado 100% en local dentro del editor (llama-cpp-python, sin Ollama)"
+            "Modelos Lumen fine-tuneados para revelado fotográfico, 100% en local (sin Ollama):\n"
+            "• Lumen Robusta: máxima precisión en multi-comando y geometría (~940 MB)\n"
+            "• Lumen Ligera: rápida y compacta para equipos modestos (~380 MB)"
         )
         self.model_combo.setStyleSheet(
             "QComboBox { background: #181b20; color: #c9d1d9; border: 1px solid #2d333b; "
@@ -389,8 +392,8 @@ class RevealAssistantDock(QDockWidget):
 
     def _append_welcome_message(self):
         self.chat_browser.append(
-            "<div style='margin-bottom:6px;'><span style='color:#58a6ff;font-weight:600;'>Qwen IA Local</span><br>"
-            "<span style='color:#8b949e;'>100 % en local sin Ollama. Pídeme presets, revelado, enderezado o recortes:<br>"
+            "<div style='margin-bottom:6px;'><span style='color:#58a6ff;font-weight:600;'>Lumen IA Local</span><br>"
+            "<span style='color:#8b949e;'>Modelos fine-tuneados de estudio (<b>Robusta</b> y <b>Ligera</b>), 100 % en local sin Ollama. Pídeme presets, revelado, enderezado o recortes:<br>"
             "• <i>«Endereza el horizonte, recorta 4:5 y pon Editorial Viva al 85%»</i><br>"
             "• <i>«Limpia el ruido, sube claridad y guárdalo como Mi Mercado»</i><br>"
             "• <i>«Gira 90° a la derecha y pon Kodachrome 64»</i></span></div>"
@@ -569,11 +572,12 @@ class RevealAssistantDock(QDockWidget):
 
     def _on_download_progress(self, downloaded: int, total: int):
         mb_done = downloaded / (1024 * 1024)
+        model_display = get_model_display_name(self.model_combo.currentText() or select_best_local_model())
         if total > 0:
             pct = int((downloaded * 100) // total)
             mb_tot = total / (1024 * 1024)
             self.btn_send_chat.setText(f"⬇ {pct}%")
-            self.chat_input.setPlaceholderText(f"Descargando modelo Qwen ({mb_done:.0f}/{mb_tot:.0f} MB)...")
+            self.chat_input.setPlaceholderText(f"Descargando {model_display} ({mb_done:.0f}/{mb_tot:.0f} MB)...")
         else:
             self.btn_send_chat.setText(f"⬇ {mb_done:.0f}M")
 
@@ -607,7 +611,9 @@ class RevealAssistantDock(QDockWidget):
         badges = result.get("badges")
         if badges is None:
             badges = summarize_command_badges(result)
-        model_tag = result.get("model_used", "")
+        model_tag = result.get("model_label") or (
+            get_model_display_name(result["model_used"]) if result.get("model_used") else ""
+        )
         lat_ms = result.get("latency_ms")
         meta_parts = []
         if model_tag:
@@ -657,7 +663,7 @@ class RevealAssistantDock(QDockWidget):
 
         self.chat_browser.append(
             f"<div style='margin-top:4px;margin-bottom:6px;'>"
-            f"<span style='color:#58a6ff;font-weight:600;'>Qwen IA:</span>{meta_html}<br>"
+            f"<span style='color:#58a6ff;font-weight:600;'>Lumen IA:</span>{meta_html}<br>"
             f"{html.escape(reply)}{badges_block}{inline_rate_block}{json_block}</div>"
         )
         self.chat_command_executed.emit(result)

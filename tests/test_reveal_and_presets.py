@@ -492,9 +492,16 @@ def test_custom_presets_and_llm_chat_agent(tmp_path, synthetic_rgb_float):
     assert "PRESETS DISPONIBLES" in build_system_prompt(state)
 
     models = list_embedded_qwen_models()
-    assert len(models) >= 2
-    assert resolve_model_path("qwen2.5:0.5b").endswith("qwen2.5-0.5b-instruct.gguf")
-    assert resolve_model_path("qwen2.5:1.5b").endswith("qwen2.5-1.5b-instruct.gguf")
+    assert models == [
+        "Lumen Robusta (Máxima precisión)",
+        "Lumen Ligera (Rápida y compacta)",
+    ]
+    assert resolve_model_path("Lumen Ligera (Rápida y compacta)", models_dir=str(tmp_path)).endswith(
+        "lumen-ligera.gguf"
+    )
+    assert resolve_model_path("Lumen Robusta (Máxima precisión)", models_dir=str(tmp_path)).endswith(
+        "lumen-robusta.gguf"
+    )
 
     fake_llama = MagicMock()
     fake_llama.create_chat_completion.return_value = {
@@ -519,11 +526,12 @@ def test_custom_presets_and_llm_chat_agent(tmp_path, synthetic_rgb_float):
         res = query_qwen_agent(
             "pon blanco y negro",
             state,
-            model_name="Qwen 2.5 1.5B (Integrado Preciso)",
+            model_name="Lumen Robusta (Máxima precisión)",
             history=[{"role": "user", "content": "hola"}],
         )
         assert res["preset"] == "blancoynegro_platino_hd"
-        assert res["model_used"] == "qwen2.5-1.5b-instruct.gguf"
+        assert res["model_used"] == "lumen-robusta.gguf"
+        assert res["model_label"] == "Lumen Robusta"
 
     # Test automatic on-demand GGUF download when file is absent in models_dir
     dl_dir = tmp_path / "models_dl"
@@ -546,21 +554,21 @@ def test_custom_presets_and_llm_chat_agent(tmp_path, synthetic_rgb_float):
 
     with patch("urllib.request.urlopen", return_value=_FakeResp()):
         dl_path = ensure_model_downloaded(
-            "Qwen 2.5 0.5B (Integrado Rápido)",
+            "Lumen Ligera (Rápida y compacta)",
             models_dir=str(dl_dir),
             progress_callback=lambda d, t: progress_calls.append((d, t)),
         )
-        assert dl_path.endswith("qwen2.5-0.5b-instruct.gguf")
+        assert dl_path.endswith("lumen-ligera.gguf")
         assert len(progress_calls) == 1
         assert progress_calls[0] == (16, 16)
         # Second call returns cached file without downloading again
-        assert ensure_model_downloaded("qwen2.5:0.5b", models_dir=str(dl_dir)) == dl_path
+        assert ensure_model_downloaded("lumen-ligera", models_dir=str(dl_dir)) == dl_path
 
     # Test download failure cleans up .part file and raises
     dl_fail_dir = tmp_path / "models_fail"
     with patch("urllib.request.urlopen", side_effect=OSError("Network unreachable")):
         with pytest.raises(OSError):
-            ensure_model_downloaded("qwen2.5:1.5b", models_dir=str(dl_fail_dir))
+            ensure_model_downloaded("lumen-robusta", models_dir=str(dl_fail_dir))
 
     # Test missing model fallback to built-in NLU
     res_fallback = query_qwen_agent(

@@ -6,10 +6,10 @@
 #
 # Uso:
 #   ./training/scripts/export_gguf.sh \
-#       --fused-dir training/outputs/photo-assistant-0.5b-fused \
-#       --name photo-assistant-0.5b \
+#       --fused-dir training/outputs/lumen-robusta-fused \
+#       --name lumen-robusta \
 #       --quant Q4_K_M \
-#       --install-to models/qwen2.5-0.5b-photo-v1.gguf
+#       --install-to models/lumen-robusta.gguf
 
 set -euo pipefail
 
@@ -17,10 +17,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 cd "${REPO_ROOT}"
 
-FUSED_DIR="training/outputs/photo-assistant-0.5b-fused"
-NAME="photo-assistant-0.5b"
+FUSED_DIR="training/outputs/lumen-robusta-fused"
+NAME="lumen-robusta"
 QUANT="Q4_K_M"
-INSTALL_TO="models/qwen2.5-0.5b-photo-v1.gguf"
+INSTALL_TO="models/lumen-robusta.gguf"
 OUT_DIR="training/outputs"
 
 while [[ $# -gt 0 ]]; do

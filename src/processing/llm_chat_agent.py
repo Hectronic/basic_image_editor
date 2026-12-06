@@ -31,55 +31,64 @@ logger = logging.getLogger(__name__)
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 MODELS_DIR = os.path.join(REPO_ROOT, "models")
 
+LUMEN_ROBUSTA_LABEL = "Lumen Robusta (Máxima precisión)"
+LUMEN_LIGERA_LABEL = "Lumen Ligera (Rápida y compacta)"
+
+# Curated catalog exposed to the editor UI: ONLY fine-tuned Lumen photo models (Robusta & Ligera)
 EMBEDDED_QWEN_MODELS = {
-    "Qwen 2.5 1.5B (Foto v2 Fine-Tuned)": "qwen2.5-1.5b-photo-v2.gguf",
-    "Qwen 2.5 0.5B (Foto v2 Fine-Tuned)": "qwen2.5-0.5b-photo-v2.gguf",
-    "Qwen 2.5 0.5B (Foto v1 Fine-Tuned)": "qwen2.5-0.5b-photo-v1.gguf",
-    "Qwen 2.5 0.5B (Integrado Rápido)": "qwen2.5-0.5b-instruct.gguf",
-    "Qwen 2.5 1.5B (Integrado Preciso)": "qwen2.5-1.5b-instruct.gguf",
+    LUMEN_ROBUSTA_LABEL: "lumen-robusta.gguf",
+    LUMEN_LIGERA_LABEL: "lumen-ligera.gguf",
+}
+CURATED_AI_MODELS = EMBEDDED_QWEN_MODELS
+
+MODEL_METADATA: dict[str, dict] = {
+    "lumen-robusta.gguf": {
+        "label": LUMEN_ROBUSTA_LABEL,
+        "short_name": "Lumen Robusta",
+        "tier": "robusta",
+        "approx_mb": 941,
+        "legacy_filename": "qwen2.5-1.5b-photo-v2.gguf",
+    },
+    "lumen-ligera.gguf": {
+        "label": LUMEN_LIGERA_LABEL,
+        "short_name": "Lumen Ligera",
+        "tier": "ligera",
+        "approx_mb": 380,
+        "legacy_filename": "qwen2.5-0.5b-photo-v2.gguf",
+    },
 }
 
 MODEL_DOWNLOAD_URLS = {
-    "qwen2.5-1.5b-photo-v2.gguf": (
+    "lumen-robusta.gguf": (
         "https://github.com/Hectronic/basic_image_editor/releases/download/models-v2/"
         "qwen2.5-1.5b-photo-v2.gguf"
     ),
-    "qwen2.5-0.5b-photo-v2.gguf": (
+    "lumen-ligera.gguf": (
         "https://github.com/Hectronic/basic_image_editor/releases/download/models-v2/"
         "qwen2.5-0.5b-photo-v2.gguf"
     ),
-    "qwen2.5-0.5b-instruct.gguf": (
-        "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/"
-        "qwen2.5-0.5b-instruct-q4_k_m.gguf"
-    ),
-    "qwen2.5-1.5b-instruct.gguf": (
-        "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/"
-        "qwen2.5-1.5b-instruct-q4_k_m.gguf"
-    ),
 }
 
-# Aliases so callers passing short names resolve to the embedded GGUF files
+# Aliases so UI labels, short names, and legacy V2 identifiers resolve to the curated Lumen GGUFs
 MODEL_FILENAME_ALIASES = {
-    "qwen2.5:1.5b-photo-v2": "qwen2.5-1.5b-photo-v2.gguf",
-    "qwen2.5-1.5b-photo-v2": "qwen2.5-1.5b-photo-v2.gguf",
-    "qwen2.5-1.5b-photo-v2.gguf": "qwen2.5-1.5b-photo-v2.gguf",
-    "Qwen 2.5 1.5B (Foto v2 Fine-Tuned)": "qwen2.5-1.5b-photo-v2.gguf",
-    "qwen2.5:0.5b-photo-v2": "qwen2.5-0.5b-photo-v2.gguf",
-    "qwen2.5-0.5b-photo-v2": "qwen2.5-0.5b-photo-v2.gguf",
-    "qwen2.5-0.5b-photo-v2.gguf": "qwen2.5-0.5b-photo-v2.gguf",
-    "Qwen 2.5 0.5B (Foto v2 Fine-Tuned)": "qwen2.5-0.5b-photo-v2.gguf",
-    "qwen2.5:0.5b-photo-v1": "qwen2.5-0.5b-photo-v1.gguf",
-    "qwen2.5-0.5b-photo-v1": "qwen2.5-0.5b-photo-v1.gguf",
-    "qwen2.5-0.5b-photo-v1.gguf": "qwen2.5-0.5b-photo-v1.gguf",
-    "Qwen 2.5 0.5B (Foto v1 Fine-Tuned)": "qwen2.5-0.5b-photo-v1.gguf",
-    "qwen2.5:0.5b": "qwen2.5-0.5b-instruct.gguf",
-    "qwen2.5-0.5b": "qwen2.5-0.5b-instruct.gguf",
-    "qwen2.5-0.5b-instruct.gguf": "qwen2.5-0.5b-instruct.gguf",
-    "Qwen 2.5 0.5B (Integrado Rápido)": "qwen2.5-0.5b-instruct.gguf",
-    "qwen2.5:1.5b": "qwen2.5-1.5b-instruct.gguf",
-    "qwen2.5-1.5b": "qwen2.5-1.5b-instruct.gguf",
-    "qwen2.5-1.5b-instruct.gguf": "qwen2.5-1.5b-instruct.gguf",
-    "Qwen 2.5 1.5B (Integrado Preciso)": "qwen2.5-1.5b-instruct.gguf",
+    LUMEN_ROBUSTA_LABEL: "lumen-robusta.gguf",
+    "Lumen Robusta": "lumen-robusta.gguf",
+    "lumen-robusta": "lumen-robusta.gguf",
+    "lumen-robusta.gguf": "lumen-robusta.gguf",
+    "robusta": "lumen-robusta.gguf",
+    "qwen2.5:1.5b-photo-v2": "lumen-robusta.gguf",
+    "qwen2.5-1.5b-photo-v2": "lumen-robusta.gguf",
+    "qwen2.5-1.5b-photo-v2.gguf": "lumen-robusta.gguf",
+    "Qwen 2.5 1.5B (Foto v2 Fine-Tuned)": "lumen-robusta.gguf",
+    LUMEN_LIGERA_LABEL: "lumen-ligera.gguf",
+    "Lumen Ligera": "lumen-ligera.gguf",
+    "lumen-ligera": "lumen-ligera.gguf",
+    "lumen-ligera.gguf": "lumen-ligera.gguf",
+    "ligera": "lumen-ligera.gguf",
+    "qwen2.5:0.5b-photo-v2": "lumen-ligera.gguf",
+    "qwen2.5-0.5b-photo-v2": "lumen-ligera.gguf",
+    "qwen2.5-0.5b-photo-v2.gguf": "lumen-ligera.gguf",
+    "Qwen 2.5 0.5B (Foto v2 Fine-Tuned)": "lumen-ligera.gguf",
 }
 
 VALID_ACTIONS = (
@@ -225,74 +234,93 @@ def has_geometry_changes(geom: dict | None) -> bool:
     )
 
 
+def _canonical_model_filename(model_name: str) -> str:
+    """Maps a UI label, short name, or legacy alias to its canonical GGUF filename."""
+    return MODEL_FILENAME_ALIASES.get(model_name, model_name)
+
+
+def get_model_display_name(model_name: str) -> str:
+    """Returns the human-readable Lumen display name (e.g. 'Lumen Robusta' / 'Lumen Ligera')."""
+    canonical = _canonical_model_filename(model_name)
+    meta = MODEL_METADATA.get(canonical)
+    if meta:
+        return meta["short_name"]
+    return os.path.basename(str(model_name))
+
+
 def resolve_model_path(model_name: str, models_dir: str = MODELS_DIR) -> str:
-    """Resolves a UI model label or alias to an absolute `.gguf` file path inside `models_dir`."""
-    filename = MODEL_FILENAME_ALIASES.get(model_name, model_name)
+    """
+    Resolves a Lumen UI label or alias to an absolute `.gguf` file path inside `models_dir`.
+    If the canonical `lumen-*.gguf` file does not exist yet but its legacy V2 filename is already
+    present on disk, returns that existing local file seamlessly without re-downloading.
+    """
+    filename = _canonical_model_filename(model_name)
     if os.path.isabs(filename) and os.path.exists(filename):
         return filename
-    return os.path.join(models_dir, filename)
+
+    canonical_path = os.path.join(models_dir, filename)
+    if os.path.exists(canonical_path) and os.path.getsize(canonical_path) > 0:
+        return canonical_path
+
+    meta = MODEL_METADATA.get(filename)
+    if meta:
+        legacy_name = meta.get("legacy_filename")
+        if legacy_name:
+            legacy_path = os.path.join(models_dir, legacy_name)
+            if os.path.exists(legacy_path) and os.path.getsize(legacy_path) > 0:
+                return legacy_path
+
+    return canonical_path
 
 
 def list_embedded_qwen_models(models_dir: str = MODELS_DIR) -> list[str]:
     """
-    Returns supported embedded Qwen models (prioritizing fine-tuned local GGUFs that exist on disk
-    plus the official auto-downloadable base GGUFs and any extra local `.gguf` files in `models_dir`).
+    Returns ONLY the curated fine-tuned Lumen photo models offered in the editor UI:
+    `Lumen Robusta (Máxima precisión)` and `Lumen Ligera (Rápida y compacta)`.
     """
-    labels: list[str] = []
-    known_files: set[str] = set()
-    for label, fname in EMBEDDED_QWEN_MODELS.items():
-        fpath = os.path.join(models_dir, fname)
-        # Always include auto-downloadable base models and v1/v2 slots (fine-tuned shown if present or v1/v2 slot)
-        if fname in MODEL_DOWNLOAD_URLS or os.path.exists(fpath) or label in (
-            "Qwen 2.5 1.5B (Foto v2 Fine-Tuned)",
-            "Qwen 2.5 0.5B (Foto v1 Fine-Tuned)",
-        ):
-            labels.append(label)
-            known_files.add(fname)
-
-    if os.path.isdir(models_dir):
-        for fname in sorted(os.listdir(models_dir)):
-            if fname.endswith(".gguf") and fname not in known_files:
-                labels.append(fname)
-    return labels
+    _ = models_dir  # Kept for signature compatibility; only curated fine-tuned models are exposed.
+    return list(EMBEDDED_QWEN_MODELS.keys())
 
 
 def select_best_local_model(models_dir: str = MODELS_DIR) -> str:
-    """Selects the highest-priority local GGUF model installed in `models_dir` (zero Ollama)."""
-    priority = [
-        "Qwen 2.5 1.5B (Foto v2 Fine-Tuned)",
-        "Qwen 2.5 0.5B (Foto v2 Fine-Tuned)",
-        "Qwen 2.5 0.5B (Foto v1 Fine-Tuned)",
-        "Qwen 2.5 0.5B (Integrado Rápido)",
-        "Qwen 2.5 1.5B (Integrado Preciso)",
-    ]
-    for label in priority:
+    """
+    Selects the highest-priority fine-tuned Lumen model installed in `models_dir` (zero Ollama).
+    Priority: Lumen Robusta (if present) > Lumen Ligera (if present) > Lumen Ligera (fast initial auto-download).
+    """
+    for label in (LUMEN_ROBUSTA_LABEL, LUMEN_LIGERA_LABEL):
         path = resolve_model_path(label, models_dir=models_dir)
         if os.path.exists(path) and os.path.getsize(path) > 0:
             return label
-    return "Qwen 2.5 0.5B (Integrado Rápido)"
+    return LUMEN_LIGERA_LABEL
 
 
 def get_model_status(model_name: str, models_dir: str = MODELS_DIR) -> dict:
     """Returns local availability status metadata for the UI status pill."""
+    canonical = _canonical_model_filename(model_name)
+    meta = MODEL_METADATA.get(canonical, {})
+    short_name = meta.get("short_name", os.path.basename(canonical))
+    approx_mb = meta.get("approx_mb")
+
     path = resolve_model_path(model_name, models_dir=models_dir)
-    filename = os.path.basename(path)
+    filename = canonical if canonical in MODEL_METADATA else os.path.basename(path)
     exists = os.path.exists(path) and os.path.getsize(path) > 0
     size_mb = round(os.path.getsize(path) / (1024 * 1024), 1) if exists else 0.0
-    can_dl = filename in MODEL_DOWNLOAD_URLS
+    can_dl = canonical in MODEL_DOWNLOAD_URLS
     has_llama_cpp = Llama is not None
 
     if exists and has_llama_cpp:
-        status_text = f"🟢 Local GGUF ({size_mb:.0f} MB) · En proceso (Sin Ollama)"
+        status_text = f"🟢 {short_name} ({size_mb:.0f} MB) · Local en proceso (Sin Ollama)"
     elif exists and not has_llama_cpp:
-        status_text = "🟡 GGUF presente · Falta llama-cpp-python (NLU activo)"
+        status_text = f"🟡 {short_name} presente · Falta llama-cpp-python (NLU activo)"
     elif can_dl and has_llama_cpp:
-        status_text = "🔵 Auto-descarga GGUF al primer mensaje (Sin Ollama)"
+        size_hint = f" (~{approx_mb} MB)" if approx_mb else ""
+        status_text = f"🔵 Auto-descarga {short_name}{size_hint} al primer mensaje (Sin Ollama)"
     else:
-        status_text = "🟠 Modelo no entrenado/copiado en models/ (usará NLU local)"
+        status_text = f"🟠 {short_name} no encontrado en models/ (usará NLU local)"
 
     return {
         "model_name": model_name,
+        "display_name": short_name,
         "filename": filename,
         "path": path,
         "exists": exists,
@@ -309,16 +337,16 @@ def ensure_model_downloaded(
     progress_callback: Callable[[int, int], None] | None = None,
 ) -> str:
     """
-    Ensures the requested GGUF model exists in `models_dir`.
-    If missing and a known official Hugging Face GGUF URL exists, downloads it atomically
-    via a `.part` temporary file while reporting `(downloaded_bytes, total_bytes)`.
+    Ensures the requested fine-tuned Lumen GGUF model exists in `models_dir`.
+    If missing and a GitHub Release URL is registered in `MODEL_DOWNLOAD_URLS`, downloads it
+    atomically via a `.part` temporary file while reporting `(downloaded_bytes, total_bytes)`.
     """
     model_path = resolve_model_path(model_name, models_dir=models_dir)
     if os.path.exists(model_path) and os.path.getsize(model_path) > 0:
         return model_path
 
-    filename = os.path.basename(model_path)
-    url = MODEL_DOWNLOAD_URLS.get(filename)
+    canonical = _canonical_model_filename(model_name)
+    url = MODEL_DOWNLOAD_URLS.get(canonical)
     if not url:
         raise FileNotFoundError(f"Embedded GGUF model not found and no download URL registered: {model_path}")
 
@@ -328,7 +356,7 @@ def ensure_model_downloaded(
 
         os.makedirs(models_dir, exist_ok=True)
         part_path = f"{model_path}.part"
-        logger.info(f"Downloading Qwen GGUF model '{filename}' from {url} ...")
+        logger.info(f"Downloading Lumen GGUF model '{canonical}' from {url} ...")
 
         req = urllib.request.Request(
             url,
@@ -1052,15 +1080,15 @@ def summarize_command_badges(cmd: dict) -> list[str]:
 def query_qwen_agent(
     user_message: str,
     state: dict,
-    model_name: str = "Qwen 2.5 0.5B (Integrado Rápido)",
+    model_name: str = LUMEN_ROBUSTA_LABEL,
     history: list[dict] | None = None,
     models_dir: str = MODELS_DIR,
     auto_download: bool = True,
     progress_callback: Callable[[int, int], None] | None = None,
 ) -> dict:
     """
-    Runs 100% embedded in-process inference using `llama_cpp.Llama` and local GGUF weights
-    (`models/qwen2.5-*.gguf`), with ZERO Ollama or external services.
+    Runs 100% embedded in-process inference using `llama_cpp.Llama` and local fine-tuned Lumen
+    GGUF weights (`models/lumen-robusta.gguf` / `models/lumen-ligera.gguf`), with ZERO Ollama.
     """
     t0 = time.perf_counter()
     messages = [{"role": "system", "content": build_system_prompt(state)}]
@@ -1091,15 +1119,22 @@ def query_qwen_agent(
         )
         parsed = _extract_json_dict(content)
         res = normalize_agent_response(parsed, user_message, state)
-        res["model_used"] = os.path.basename(resolve_model_path(model_name, models_dir=models_dir))
+        canonical = _canonical_model_filename(model_name)
+        res["model_used"] = (
+            canonical
+            if canonical in MODEL_METADATA
+            else os.path.basename(resolve_model_path(model_name, models_dir=models_dir))
+        )
+        res["model_label"] = get_model_display_name(model_name)
         res["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
         res["raw_json"] = content.strip()
         res["badges"] = summarize_command_badges(res)
         return res
     except Exception as e:
-        logger.warning(f"Embedded Qwen GGUF inference error ({model_name}), using built-in NLU engine: {e}")
+        logger.warning(f"Embedded Lumen GGUF inference error ({model_name}), using built-in NLU engine: {e}")
         res = parse_natural_language_fallback(user_message, state)
         res["model_used"] = "fallback-nlu"
+        res["model_label"] = "NLU Local"
         res["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
         res["raw_json"] = json.dumps(res, ensure_ascii=False)
         res["badges"] = summarize_command_badges(res)

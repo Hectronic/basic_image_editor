@@ -4,12 +4,12 @@
 #   2. Prepara/valida dataset V2 (ingiriendo valoraciones 👍 de training/data/user_feedback.jsonl si existe)
 #   3. Entrena QLoRA V2 (por defecto Qwen/Qwen2.5-1.5B-Instruct; o --size 0.5b)
 #   4. Fusiona FP16 en CPU + smoke test JSON V2
-#   5. Exporta a GGUF Q4_K_M e instala en models/qwen2.5-<size>-photo-v2.gguf
-#   6. Evalúa Base vs V2 sobre los 60 casos holdout V2
+#   5. Exporta a GGUF Q4_K_M e instala en models/lumen-robusta.gguf o models/lumen-ligera.gguf
+#   6. Evalúa Base vs Lumen sobre los 60 casos holdout V2
 #
 # Uso:
-#   ./training/scripts/train_v2.sh              # Entrena 1.5B V2 (recomendado)
-#   ./training/scripts/train_v2.sh --size 0.5b  # Entrena 0.5B V2 (~380 MB)
+#   ./training/scripts/train_v2.sh                # Entrena Lumen Robusta (1.5B, recomendado)
+#   ./training/scripts/train_v2.sh --size ligera  # Entrena Lumen Ligera (0.5B, ~380 MB)
 
 set -euo pipefail
 
@@ -17,7 +17,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 cd "${REPO_ROOT}"
 
-SIZE="1.5b"
+SIZE="robusta"
 EPOCHS=""
 LR=""
 
@@ -30,22 +30,22 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-if [[ "${SIZE}" == "1.5b" ]]; then
+if [[ "${SIZE}" == "1.5b" || "${SIZE}" == "robusta" ]]; then
     BASE_HF="Qwen/Qwen2.5-1.5B-Instruct"
     BASE_GGUF="models/qwen2.5-1.5b-instruct.gguf"
-    INSTALL_GGUF="models/qwen2.5-1.5b-photo-v2.gguf"
-    NAME="photo-assistant-1.5b-v2"
+    INSTALL_GGUF="models/lumen-robusta.gguf"
+    NAME="lumen-robusta"
     EPOCHS="${EPOCHS:-3}"
     LR="${LR:-1.5e-4}"
-elif [[ "${SIZE}" == "0.5b" ]]; then
+elif [[ "${SIZE}" == "0.5b" || "${SIZE}" == "ligera" ]]; then
     BASE_HF="Qwen/Qwen2.5-0.5B-Instruct"
     BASE_GGUF="models/qwen2.5-0.5b-instruct.gguf"
-    INSTALL_GGUF="models/qwen2.5-0.5b-photo-v2.gguf"
-    NAME="photo-assistant-0.5b-v2"
+    INSTALL_GGUF="models/lumen-ligera.gguf"
+    NAME="lumen-ligera"
     EPOCHS="${EPOCHS:-4}"
     LR="${LR:-2e-4}"
 else
-    echo "ERROR: --size debe ser '1.5b' o '0.5b' (recibido: ${SIZE})" >&2
+    echo "ERROR: --size debe ser 'robusta' ('1.5b') o 'ligera' ('0.5b') (recibido: ${SIZE})" >&2
     exit 1
 fi
 
