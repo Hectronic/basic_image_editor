@@ -6,11 +6,12 @@ Esti proyeutu nació de la necesidá de tener un editor simple que faiga les cos
 
 ## Carauterístiques
 
-* **Llenzu Adaptable y Estudiu Multi-Llingüeta**: Visualización y edición d'imáxenes con caché multinivel ya historial de Desfacer/Refacer.
-* **Revelador RAW de 16 bits**: Soporte nativu pa `.ARW`, `.CR2`, `.CR3`, `.NEF`, `.DNG`, `.RAF`, `.ORF` con curves LUT SIMD de 256 entraes (Esposición EV, Sombres, Altes Lluces, Temperatura WB, Denoise HD ensin granu y Nitidez Estructural HD).
-* **Galería de Presets Fotográficos HD**: 7 presets curaos con miniatures en direuto, deslizador d'intensidá 0–100% y creación de presets personalizaos.
+* **Llenzu Adaptable y Estudiu Multi-Llingüeta**: Visualización y edición fluida d'imáxenes con caché multinivel ya historial interactivu de Desfacer/Refacer con saltu direutu a cualquier puntu.
+* **Revelador RAW de 16 bits v3.0 (`float32` nativu 24 MP)**: Soporte nativu pa `.ARW`, `.CR2`, `.CR3`, `.NEF`, `.DNG`, `.RAF`, `.ORF` con demosaicing `AHD`, `FBDD` adaptativu por ISO EXIF, curves de 16 bits (`65 536` niveles ensin *banding*), Denoise YCbCr guiáu + NLM residual 1:1, enfoque HD de doble escala y esportación a resolución nativa completa (`JPEG q=96 4:4:4`).
+* **Reveláu por Llinia de Comandos (CLI Headless)**: Reveláu por llotes y sesiones completes ensin abrir la GUI con `./reveal.sh` o `python3 main.py` (`reveal`, `plan`, `redevelop-crops`, `presets`).
+* **Galería de Presets Fotográficos HD (Motor Unificáu GUI + CLI)**: 10 presets curaos d'estudiu (`presets_catalog.json`) con miniatures en direuto, deslizador d'intensidá 0–100% y creación de presets personalizaos.
 * **Asistente Intelixente de Reveláu**: Diagnósticu automáticu d'escena, Auto-Reveláu n'1 clic (`Ctrl+R`), Encuadre Intelixente 1:1 pa Instagram y Llimpiador de marques d'agua IA / C2PA.
-* **Chat IA Conversacional 100% Integráu con Qwen (`0.5B` / `1.5B`)**: Axente executáu direutamente en procesu con `llama-cpp-python` y modelos GGUF integraos (`models/qwen2.5-0.5b-instruct.gguf` y `models/qwen2.5-1.5b-instruct.gguf`) ensin precisar d'Ollama nin servicios esternos p'aplicar presets, camudar axustes o guardar presets nuevos falando en llingua natural.
+* **Chat IA Conversacional Local V2 100% Integráu (`1.5B Foto v2` / `0.5B Foto v2` / `0.5B` / `1.5B`)**: Axente executáu direutamente en procesu (`💬 Chat IA`, `Ctrl+Shift+I`) con `llama-cpp-python` y modelos GGUF locales con descarga automática dende GitHub Releases ([`models-v2`](https://github.com/Hectronic/basic_image_editor/releases/tag/models-v2)), ensin precisar d'Ollama nin servicios esternos, con soporte completu pa presets, 13 axustes v3.0, xeometría (enderezáu, recortes `1:1`/`4:5`/`16:9`, xiros, voltiaos) y valoraciones locales `👍`/`👎` pal pipeline de fine-tuning en `training/`.
 * **Tresformamientos, Dibuxu Vectorial y Desaniciu de Fondu IA**: Xirar, voltiar, recortar, anotar y desaniciar el fondu con `rembg`.
 * **Tema Escuru**: Interfaz d'usuariu moderna y llimpia.
 
@@ -64,12 +65,11 @@ python3 main.py
 ## Requisitos
 
 * Python 3.10+
-* PyQt6
-* Pillow
+* Dependencies en [`requirements.txt`](requirements.txt): `PyQt6`, `Pillow`, `numpy`, `opencv-python`, `rawpy`, `llama-cpp-python`, `rembg`, `onnxruntime`, `pytest`, `pytest-qt`
 
 ## Llicencia
 
-Esti proyeutu ta llicenciáu baxo la Llicencia GPL-3.0-o-posterior. Consulta l'archivu [LICENSE](https://www.google.com/search?q=LICENSE) pa más detalles.
+Esti proyeutu ta llicenciáu baxo la Llicencia GPL-3.0-o-posterior. Consulta l'archivu [LICENSE](LICENSE) pa más detalles.
 
 ---
 

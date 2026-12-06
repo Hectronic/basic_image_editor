@@ -8,9 +8,9 @@ Característica: Estudio de Revelado RAW 16-bit, Galería de Presets HD, Asisten
     Dado que la aplicación Basic Image Editor está inicializada con el motor RAW de 16 bits, la galería de presets y los modelos GGUF integrados en "models/"
     Y el modelo de imagen tiene cargada una fotografía activa en una pestaña de edición
 
-  Escenario: Decodificación RAW de 16 bits y ajuste paramétrico no destructivo por LUT
+  Escenario: Decodificación RAW de 16 bits y ajuste paramétrico no destructivo por LUT float32
     Cuando el usuario ajusta la exposición EV a "+0.35", las sombras a "+0.40" y la nitidez estructural HD a "0.40"
-    Entonces el motor de revelado aplica la curva LUT combinada de 256 entradas con protección soft-knee de altas luces
+    Entonces el motor de revelado aplica la curva LUT float32 de 65.536 niveles (16-bit) con protección soft-knee de altas luces
     Y la luminancia media de la imagen revelada aumenta preservando el rango dinámico en "[0.0, 1.0]"
 
   Escenario: Aplicación de preset fotográfico con mezcla continua de intensidad y deshacer

@@ -12,8 +12,8 @@ Este proyecto nació de la necesidad de tener un editor simple que haga las cosa
 -   **Galería de Presets Fotográficos HD (Motor Unificado GUI + CLI)**: 10 presets curados de estudio idénticos a `presets_revelado.json` (`Electric Chroma HD`, `Moderna Definida HD`, `Editorial Viva HD`, `Kodachrome 64 Cine`, `Blanco y Negro Platino HD`, `CineStill 800T Halación`, `Desaturado Selectivo Platino`, `Clásica Documental / Reportaje`, `NatGeo Wildlife HD`, `BBC Earth Golden Canopy`) con claridad/antineblina, split-toning, vibrance, halación especular, viñeta, miniaturas en vivo, deslizador de intensidad 0–100% y creación de presets personalizados.
 -   **Controles de Estudio en GUI**: Enderezado fino (`±15°` con `Lanczos4` y botón `📏 Enderezar` automático), Claridad, Antineblina, Intensidad de Color y diálogo integrado `📂 Lote RAW` para revelar sesiones completas desde la interfaz gráfica.
 -   **Asistente Inteligente de Revelado**: Diagnóstico automático de escena e histograma, Auto-Revelado en 1 clic (`Ctrl+R`), Encuadre Inteligente 1:1 para Instagram y Limpiador de marcas de agua IA / C2PA y remolino.
--   **Chat IA Conversacional 100% Integrado con Qwen (`0.5B Foto v1 Fine-Tuned` / `0.5B` / `1.5B`)**: Agente ejecutado directamente en proceso mediante `llama-cpp-python` y modelos GGUF locales (`models/qwen2.5-0.5b-photo-v1.gguf` entrenado específicamente para revelado fotográfico, más los modelos base `qwen2.5-0.5b-instruct.gguf` y `qwen2.5-1.5b-instruct.gguf` con descarga automática bajo demanda), sin necesidad de Ollama ni servicios externos.
--   **Pipeline Portable de Fine-Tuning (`training/`)**: Datasets sintéticos basados en sesiones reales de revelado, entrenamiento QLoRA 4-bit optimizado para GPUs de 6 GB (`ChunkedSFTTrainer`), alternativa Apple Silicon MLX, fusión FP16, exportación a GGUF `Q4_K_M` y benchmark holdout automatizado (ver [`training/README.md`](training/README.md)).
+-   **Chat IA Conversacional Local V2 100% Integrado (`1.5B Foto v2` / `0.5B Foto v2` / `0.5B` / `1.5B`)**: Asistente conversacional de primer nivel en proceso (`💬 Chat IA`, `Ctrl+Shift+I`, con `llama-cpp-python` y **sin Ollama** ni servicios externos) con contrato multi-comando JSON V2 (10 presets, 13 ajustes v3.0, enderezado automático, recortes `1:1`/`4:5`/`5:4`/`3:2`/`2:3`/`16:9`/`9:16` y por caja normalizada, rotaciones 90°/180°, volteos, deshacer/rehacer y presets personalizados), *chips* rápidos, badges de cambios aplicados, inspector JSON opcional, registro local de feedback `👍`/`👎` y descarga automática bajo demanda de los modelos fine-tuneados V2 desde GitHub Releases ([`models-v2`](https://github.com/Hectronic/basic_image_editor/releases/tag/models-v2)).
+-   **Pipeline Portable de Fine-Tuning V2 (`training/`)**: Dataset sintético V2 validado (1 059 ejemplos + 60 holdout disjuntos), ingesta automática de valoraciones `👍` locales (`user_feedback.jsonl`), entrenamiento QLoRA 4-bit en GPUs de 6 GB (`ChunkedSFTTrainer` + control térmico), alternativa Apple Silicon MLX, fusión FP16, exportación GGUF `Q4_K_M`, lanzador `./training/scripts/train_v2.sh` y benchmark holdout automatizado (ver [`training/README.md`](training/README.md)).
 -   **Transformaciones, Dibujo Vectorial y Eliminación de Fondo IA**: Rotar, voltear, recortar, anotar (lápiz, flechas, formas, texto) y eliminar el fondo con `rembg`.
 -   **Tema Oscuro**: Interfaz de usuario moderna y limpia.
 
@@ -82,8 +82,7 @@ Puedes revelar fotos sueltas o sesiones completas a resolución nativa 24 MP `fl
 ## Requisitos
 
 -   Python 3.10+
--   PyQt6
--   Pillow
+-   Dependencias en [`requirements.txt`](requirements.txt): `PyQt6`, `Pillow`, `numpy`, `opencv-python`, `rawpy`, `llama-cpp-python`, `rembg`, `onnxruntime`, `pytest`, `pytest-qt`
 
 ## Licencia
 
