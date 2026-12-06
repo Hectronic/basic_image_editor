@@ -1,12 +1,15 @@
 """
-Basic Image Editor - Curated Photographic Preset Engine (SIMD / LUT Accelerated)
+Basic Image Editor - Unified v3.0 Studio Photographic Preset Engine (GUI & CLI)
 Copyright (C) 2026 Héctor Álvarez López hectoralvarez.me
 
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation, either version 3 of the License, or
-(at your option) any later version.
+Executes the EXACT v3.0 studio preset catalog (`presets_catalog.json`, synced with
+`presets_revelado.json`) in pure float32 across both the Desktop GUI and the CLI:
+wb_shift -> gamut_protection -> clarity/dehaze -> B&W -> tone (EV/shadows/highlights/
+blacks/contrast) -> split-toning & vibrance -> selective chromatic pop -> specular glow
+-> vignette -> optional film grain -> ISO-adaptive dual-scale HD sharpening.
 """
+
+from __future__ import annotations
 
 import json
 import os
@@ -16,8 +19,15 @@ import cv2
 import numpy as np
 
 from src.processing.raw_developer import (
-    apply_lut_curve_float,
-    build_gamma_s_curve_lut,
+    _expand_lut_to_16bit,
+    adjust_exposure_shadows_highlights,
+    apply_clarity_dehaze,
+    apply_film_grain,
+    apply_selective_chromatic_pop,
+    apply_specular_glow,
+    apply_split_toning_and_vibrance,
+    apply_vignette,
+    convert_bw_film,
     develop_base_image,
     protect_gamut_and_highlights,
     sharpen_hd_modern,
@@ -25,7 +35,42 @@ from src.processing.raw_developer import (
 
 
 CUSTOM_PRESETS_PATH = os.path.expanduser("~/.image_editor_custom_presets.json")
+STUDIO_CATALOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets_catalog.json")
 _CUSTOM_RECIPES: dict[str, dict] = {}
+
+
+# Canonical GUI/CLI ID -> key inside presets_catalog.json
+_CATALOG_KEY_MAP: dict[str, str] = {
+    "electric_chroma_hd": "electric_chroma_hd",
+    "moderna_definida_hd": "moderna_definida_hd",
+    "editorial_viva_hd": "editorial_viva_intima_hd",
+    "kodachrome_64": "kodachrome_64_cine",
+    "blancoynegro_platino_hd": "blancoynegro_platino_hd",
+    "cinestill_800t": "cinestill_800t_halacion",
+    "selectivo_platino_hd": "selectivo_platino_hd",
+    "clasica_documental_reportaje": "clasica_documental_reportaje",
+    "natgeo_wildlife_hd": "natgeo_wildlife_hd",
+    "bbc_earth_golden_canopy": "bbc_earth_golden_canopy",
+}
+
+# Accepted aliases (studio JSON keys & shorthand names) -> canonical ID
+PRESET_ALIASES: dict[str, str] = {
+    "editorial_viva_intima_hd": "editorial_viva_hd",
+    "editorial_viva": "editorial_viva_hd",
+    "kodachrome_64_cine": "kodachrome_64",
+    "kodachrome": "kodachrome_64",
+    "cinestill_800t_halacion": "cinestill_800t",
+    "cinestill": "cinestill_800t",
+    "natgeo_hd": "natgeo_wildlife_hd",
+    "natgeo_wildlife": "natgeo_wildlife_hd",
+    "bbc_golden_canopy": "bbc_earth_golden_canopy",
+    "clasica_documental": "clasica_documental_reportaje",
+    "electric_chroma": "electric_chroma_hd",
+    "moderna_definida": "moderna_definida_hd",
+    "blancoynegro_platino": "blancoynegro_platino_hd",
+    "selectivo_platino": "selectivo_platino_hd",
+    "tal_cual": "none",
+}
 
 
 PRESET_DEFINITIONS = OrderedDict(
@@ -49,8 +94,8 @@ PRESET_DEFINITIONS = OrderedDict(
                 "badge": "★ Favorito #1",
                 "category": "Vibrante / Urbano",
                 "description": (
-                    "Separación cromática armónica: azules zafiro/índigo profundos "
-                    "y luces cálidas doradas con protección anti-quemado en neones."
+                    "Separación cromática armónica: sombras índigo/zafiro profundas, "
+                    "luces cálidas doradas, brillo especular y protección anti-quemado."
                 ),
                 "best_for": ["Escenas nocturnas", "Murales urbanos", "Cielos y neones", "Arquitectura"],
             },
@@ -61,12 +106,12 @@ PRESET_DEFINITIONS = OrderedDict(
                 "id": "moderna_definida_hd",
                 "name": "Moderna Definida HD",
                 "badge": "★ Nitidez HD",
-                "category": "Definición / Naturaleza",
+                "category": "Definición / Documental",
                 "description": (
-                    "Micro-contraste lineal cristalino, verdes y azules naturales "
-                    "y enfoque selectivo en bordes sin grano artificial."
+                    "Claridad y antineblina cristalinas, fidelidad cromática natural, "
+                    "negros profundos y enfoque óptico de doble escala sin grano."
                 ),
-                "best_for": ["Naturaleza y fauna", "Arquitectura", "Día soleado", "Murales"],
+                "best_for": ["Documental diurno", "Arquitectura", "Mercados", "Trenes"],
             },
         ),
         (
@@ -75,12 +120,12 @@ PRESET_DEFINITIONS = OrderedDict(
                 "id": "editorial_viva_hd",
                 "name": "Editorial Viva / Retrato HD",
                 "badge": "★ Retratos",
-                "category": "Retrato / Piel",
+                "category": "Retrato / Anti-Quemado",
                 "description": (
-                    "Luz dorada envolvente, tonos de piel orgánicos y suaves, "
-                    "apertura de sombras en ojos y contraste limpio de revista."
+                    "Luz dorada envolvente, tonos de piel orgánicos, apertura de sombras "
+                    "y protección reforzada en rojos y telas saturadas."
                 ),
-                "best_for": ["Retratos", "Contraluz", "Escenas cotidianas", "Parques"],
+                "best_for": ["Retratos", "Contraluz", "Velas y telas rojas", "Parques"],
             },
         ),
         (
@@ -92,7 +137,7 @@ PRESET_DEFINITIONS = OrderedDict(
                 "category": "Analógico Limpio",
                 "description": (
                     "Emulación clásica Kodachrome 64: rojos, ámbar y amarillos ricos, "
-                    "sombras densas con carácter documental y cero grano."
+                    "sombras cálidas con carácter cinematográfico y cero grano."
                 ),
                 "best_for": ["Fotografía callejera", "Mercados", "Viajes", "Luz de tarde"],
             },
@@ -105,7 +150,7 @@ PRESET_DEFINITIONS = OrderedDict(
                 "badge": "Monocromo",
                 "category": "Blanco y Negro",
                 "description": (
-                    "Conversión monocroma al platino-paladio con filtro cálido de luminancia, "
+                    "Conversión monocroma al platino-paladio de alto microcontraste, "
                     "negros profundos, reflejos plateados y cero grano."
                 ),
                 "best_for": ["Retratos expresivos", "Arquitectura", "Geometría y sombras"],
@@ -119,10 +164,10 @@ PRESET_DEFINITIONS = OrderedDict(
                 "badge": "Nocturno Cine",
                 "category": "Cine / Neón",
                 "description": (
-                    "Estética cinematográfica de tungsteno con halación cálida rojiza "
+                    "Estética cinematográfica de tungsteno con halación cálida ámbar-rojiza "
                     "alrededor de las altas luces y sombras azul-verdosas."
                 ),
-                "best_for": ["Noche urbana", "Chinatown / Neones", "Tráfico nocturno"],
+                "best_for": ["Noche urbana", "Chinatown / Neones", "Velas y focos"],
             },
         ),
         (
@@ -133,21 +178,84 @@ PRESET_DEFINITIONS = OrderedDict(
                 "badge": "Color Selectivo",
                 "category": "Artístico",
                 "description": (
-                    "Fondo monocromo platino que conserva intactos los tonos cálidos, "
+                    "Fondo monocromo platino líquido que conserva intactos los tonos cálidos, "
                     "rojos, naranjas y dorados del sujeto principal."
                 ),
                 "best_for": ["Motos y vehículos", "Neones rojos", "Detalles urbanos"],
             },
         ),
+        (
+            "clasica_documental_reportaje",
+            {
+                "id": "clasica_documental_reportaje",
+                "name": "Clásica Documental / Reportaje",
+                "badge": "Editorial",
+                "category": "Reportaje / Exterior",
+                "description": (
+                    "Revelado documental equilibrado de exterior con antineblina suave, "
+                    "luces cálidas naturales, colores fieles y contraste editorial."
+                ),
+                "best_for": ["Reportaje exterior", "Trenes y calles", "Viajes", "Mercados"],
+            },
+        ),
+        (
+            "natgeo_wildlife_hd",
+            {
+                "id": "natgeo_wildlife_hd",
+                "name": "NatGeo Wildlife HD",
+                "badge": "Fauna & Campo",
+                "category": "Documental / Fauna",
+                "description": (
+                    "Micro-contraste de reportaje, verdes orgánicos, negros sólidos "
+                    "y enfoque HD reforzado para pelaje, plumas, corteza y mercado."
+                ),
+                "best_for": ["Fauna y parques", "Mercados", "Naturaleza urbana"],
+            },
+        ),
+        (
+            "bbc_earth_golden_canopy",
+            {
+                "id": "bbc_earth_golden_canopy",
+                "name": "BBC Earth Golden Canopy",
+                "badge": "Luz Dorada",
+                "category": "Cine / Naturaleza",
+                "description": (
+                    "Atmósfera cálida de dosel dorado con sombras verde-bosque sutiles, "
+                    "halo especular suave y volumen cinematográfico."
+                ),
+                "best_for": ["Parques y bosques", "Atardecer", "Retrato ambiental"],
+            },
+        ),
     ]
 )
 
-# Precomputed 256-entry RGB split-toning & curve LUTs for ultra-fast preset grading
-_X256 = np.linspace(0.0, 1.0, 256, dtype=np.float32)
 
-# Precompute Hue (0..255) blue boost LUT for Electric Chroma
-_HUE_IDX = np.arange(256, dtype=np.float32)
-_BLUE_HUE_WEIGHT_LUT = np.exp(-0.5 * ((_HUE_IDX - 112.0) / 22.0) ** 2).astype(np.float32)
+def _load_studio_preset_params() -> dict[str, dict]:
+    """Loads exact v3.0 studio parameter blocks from bundled `presets_catalog.json`."""
+    merged: dict[str, dict] = {}
+    if os.path.exists(STUDIO_CATALOG_PATH):
+        with open(STUDIO_CATALOG_PATH, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        for section in ("presets_destacados_seleccion", "otros_presets_coleccion"):
+            for key, entry in raw.get(section, {}).items():
+                if isinstance(entry, dict) and "parametros" in entry:
+                    merged[key] = entry["parametros"]
+    return merged
+
+
+_STUDIO_CATALOG_PARAMS: dict[str, dict] = _load_studio_preset_params()
+
+
+def resolve_preset_id(preset_id: str | None) -> str:
+    """Resolves studio aliases and case variations to a canonical preset ID in `PRESET_DEFINITIONS`."""
+    if not preset_id:
+        return "none"
+    clean = str(preset_id).strip().lower()
+    if clean in PRESET_DEFINITIONS:
+        return clean
+    if clean in PRESET_ALIASES:
+        return PRESET_ALIASES[clean]
+    return clean
 
 
 def _apply_3channel_lut_float(
@@ -156,57 +264,12 @@ def _apply_3channel_lut_float(
     lut_g: np.ndarray,
     lut_b: np.ndarray,
 ) -> np.ndarray:
-    """Applies independent R, G, B 256-entry float32 [0, 1] LUTs in a single OpenCV pass."""
-    u8 = np.clip(img_float * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
-    lut_rgb = np.stack(
-        [
-            np.clip(lut_r * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8),
-            np.clip(lut_g * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8),
-            np.clip(lut_b * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8),
-        ],
-        axis=-1,
-    ).reshape(256, 1, 3)
-    out_u8 = cv2.LUT(u8, lut_rgb)
-    return out_u8.astype(np.float32) * (1.0 / 255.0)
-
-
-def get_preset_names() -> list[str]:
-    """Returns ordered list of available preset IDs."""
-    return list(PRESET_DEFINITIONS.keys())
-
-
-def get_preset_metadata(preset_id: str) -> dict:
-    """Returns metadata dictionary for a preset ID."""
-    return PRESET_DEFINITIONS.get(preset_id, PRESET_DEFINITIONS["none"])
-
-
-def _grade_electric_chroma_hd(img: np.ndarray) -> np.ndarray:
-    # 1. Combined gamma + S-curve + split-toning + soft-knee in a single 3-channel LUT!
-    base_curve = build_gamma_s_curve_lut(gamma=0.93, s_contrast=0.22, highlight_rolloff=0.16)
-    sh_w = (1.0 - base_curve) ** 1.8
-    hi_w = base_curve ** 1.6
-
-    lut_r = np.clip(base_curve - 0.035 * sh_w + 0.045 * hi_w, 0.0, 1.0)
-    lut_g = np.clip(base_curve - 0.010 * sh_w + 0.020 * hi_w, 0.0, 1.0)
-    lut_b = np.clip(base_curve + 0.055 * sh_w - 0.030 * hi_w, 0.0, 1.0)
-    out = _apply_3channel_lut_float(img, lut_r, lut_g, lut_b)
-
-    # 2. Fast HSV saturation & sapphire blue boost using 1D Hue LUT
-    u8 = np.clip(out * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
-    hsv = cv2.cvtColor(u8, cv2.COLOR_RGB2HSV)
-    h_u8, s_u8, v_u8 = cv2.split(hsv)
-
-    blue_w = cv2.LUT(h_u8, _BLUE_HUE_WEIGHT_LUT)
-    s_f = s_u8.astype(np.float32) * (1.24 + 0.12 * blue_w)
-    s_new = np.clip(s_f, 0.0, 255.0).astype(np.uint8)
-    v_f = v_u8.astype(np.float32) * (1.0 - 0.05 * blue_w * (s_new.astype(np.float32) * (1.0 / 255.0)))
-    v_new = np.clip(v_f, 0.0, 255.0).astype(np.uint8)
-
-    out_u8 = cv2.cvtColor(cv2.merge([h_u8, s_new, v_new]), cv2.COLOR_HSV2RGB)
-    out = out_u8.astype(np.float32) * (1.0 / 255.0)
-
-    out = protect_gamut_and_highlights(out, red_tame=0.18, highlight_rolloff=0.0)
-    return sharpen_hd_modern(out, strength=0.35)
+    """Applies independent R, G, B 1D tone curves at full 16-bit (65,536-level) float32 precision."""
+    lr = _expand_lut_to_16bit(lut_r)
+    lg = _expand_lut_to_16bit(lut_g)
+    lb = _expand_lut_to_16bit(lut_b)
+    u16 = (np.clip(img_float, 0.0, 1.0) * 65535.0 + 0.5).astype(np.uint16)
+    return np.stack([lr[u16[..., 0]], lg[u16[..., 1]], lb[u16[..., 2]]], axis=-1)
 
 
 def _saturation_matrix(sat: float) -> np.ndarray:
@@ -223,129 +286,164 @@ def _saturation_matrix(sat: float) -> np.ndarray:
     )
 
 
-_MODERNA_SAT_MAT = _saturation_matrix(1.16)
-_EDITORIAL_SAT_MAT = _saturation_matrix(1.12)
+def get_preset_names() -> list[str]:
+    """Returns ordered list of available preset IDs."""
+    return list(PRESET_DEFINITIONS.keys())
 
 
-def _grade_moderna_definida_hd(img: np.ndarray) -> np.ndarray:
-    lut = build_gamma_s_curve_lut(gamma=0.95, s_contrast=0.22, highlight_rolloff=0.14)
-    out = apply_lut_curve_float(img, lut)
-    out = np.clip(cv2.transform(out, _MODERNA_SAT_MAT), 0.0, 1.0)
-    out = protect_gamut_and_highlights(out, red_tame=0.14, highlight_rolloff=0.0)
-    return sharpen_hd_modern(out, strength=0.44)
+def get_preset_metadata(preset_id: str) -> dict:
+    """Returns metadata dictionary for a preset ID (supporting studio aliases)."""
+    canonical = resolve_preset_id(preset_id)
+    return PRESET_DEFINITIONS.get(canonical, PRESET_DEFINITIONS["none"])
 
 
-def _grade_editorial_viva_hd(img: np.ndarray) -> np.ndarray:
-    # Combine gamma 0.91 + shadow lift + warm golden balance + S-curve in 3-channel LUT!
-    x = np.power(_X256, 0.91)
-    x = np.clip(x + 0.14 * ((1.0 - x) ** 2) * (1.0 - x), 0.0, 1.0)
-
-    def _s_and_knee(c):
-        c = np.clip(c, 0.0, 1.0)
-        c = c - 0.14 * 0.22 * np.sin(2.0 * np.pi * c)
-        knee = 0.78
-        above = np.maximum(0.0, c - knee)
-        c = np.where(c > knee, knee + above / (1.0 + 0.16 * 3.5 * (above / 0.22)), c)
-        return np.clip(c, 0.0, 1.0).astype(np.float32)
-
-    lut_r = _s_and_knee(x * 1.035)
-    lut_g = _s_and_knee(x * 1.010)
-    lut_b = _s_and_knee(x * 0.965)
-    out = _apply_3channel_lut_float(img, lut_r, lut_g, lut_b)
-    out = np.clip(cv2.transform(out, _EDITORIAL_SAT_MAT), 0.0, 1.0)
-    out = protect_gamut_and_highlights(out, red_tame=0.18, highlight_rolloff=0.0)
-    return sharpen_hd_modern(out, strength=0.30)
+def get_studio_preset_params(preset_id: str) -> dict | None:
+    """Returns the exact studio JSON `parametros` dictionary for a built-in preset ID."""
+    canonical = resolve_preset_id(preset_id)
+    cat_key = _CATALOG_KEY_MAP.get(canonical, canonical)
+    return _STUDIO_CATALOG_PARAMS.get(cat_key)
 
 
-_KODACHROME_MATRIX = np.array(
-    [
-        [1.06, 0.02, -0.03],
-        [0.01, 1.01, -0.01],
-        [-0.02, 0.03, 0.95],
-    ],
-    dtype=np.float32,
-)
+def apply_studio_preset_params(
+    img_float: np.ndarray,
+    params: dict,
+    iso: int | None = None,
+) -> np.ndarray:
+    """
+    Executes the exact v3.0 studio photographic pipeline (identical to `presets_revelado.py`
+    and `presets_revelado.json`) in pure float32 at native resolution.
+    """
+    out = np.clip(img_float, 0.0, 1.0).astype(np.float32).copy()
+
+    # 1. White balance shift
+    wb = params.get("wb_shift", [1.0, 1.0])
+    if len(wb) >= 2 and (abs(float(wb[0]) - 1.0) > 1e-4 or abs(float(wb[1]) - 1.0) > 1e-4):
+        out[..., 0] *= float(wb[0])
+        out[..., 2] *= float(wb[1])
+        np.clip(out, 0.0, 1.0, out=out)
+
+    # 2. Pre-grade gamut & highlight protection
+    gp = params.get("gamut_protection", {})
+    if gp:
+        out = protect_gamut_and_highlights(
+            out,
+            red_tame=float(gp.get("red_tame", 0.20)),
+            highlight_rolloff=float(gp.get("highlight_rolloff", 0.14)),
+        )
+
+    # 3. Clarity & Atmospheric Dehaze
+    clarity = float(params.get("clarity", 0.0))
+    dehaze = float(params.get("dehaze", 0.0))
+    if abs(clarity) > 1e-4 or abs(dehaze) > 1e-4:
+        out = apply_clarity_dehaze(out, clarity=clarity, dehaze=dehaze)
+
+    # 4. Optional B&W monochrome film conversion
+    bw_cfg = params.get("bw_conversion", {})
+    if bw_cfg.get("enabled", False):
+        out = convert_bw_film(
+            out,
+            channel_weights=tuple(bw_cfg.get("channel_weights", [0.50, 0.38, 0.12])),
+            sepia_tint=tuple(bw_cfg.get("sepia_tint", [0.0, 0.0, 0.0])),
+        )
+
+    # 5. Studio Tone Curve (EV + Shadows + Highlights + Blacks + Contrast)
+    tn = params.get("tone", {})
+    if tn:
+        out = adjust_exposure_shadows_highlights(
+            out,
+            ev=float(tn.get("ev", 0.0)),
+            shadows=float(tn.get("shadows", 0.0)),
+            highlights=float(tn.get("highlights", 0.0)),
+            blacks=float(tn.get("blacks", 0.0)),
+            contrast=float(tn.get("contrast", 0.0)),
+        )
+
+    # 6. Split-Toning & Perceptual Vibrance / Saturation
+    cg = params.get("color_grading", {})
+    if cg:
+        out = apply_split_toning_and_vibrance(
+            out,
+            shadow_rgb=tuple(cg.get("shadow_rgb", [0.0, 0.0, 0.0])),
+            highlight_rgb=tuple(cg.get("highlight_rgb", [0.0, 0.0, 0.0])),
+            vibrance=float(cg.get("vibrance", 0.0)),
+            saturation=float(cg.get("saturation", 0.0)),
+        )
+
+    # 7. Optional Selective Chromatic Isolation (Platino)
+    pop_cfg = params.get("selective_chromatic_pop", {})
+    if pop_cfg.get("enabled", False):
+        out = apply_selective_chromatic_pop(
+            out,
+            warm_boost=float(pop_cfg.get("warm_boost", 1.18)),
+            cool_desat=float(pop_cfg.get("cool_desat", 0.80)),
+            platinum_tint=tuple(pop_cfg.get("platinum_tint", [-0.008, 0.002, 0.014])),
+        )
+
+    # 8. Post-grade soft gamut & highlight protection
+    if gp:
+        out = protect_gamut_and_highlights(
+            out,
+            red_tame=float(gp.get("red_tame", 0.20)) * 0.85,
+            highlight_rolloff=float(gp.get("highlight_rolloff", 0.12)) * 0.85,
+        )
+
+    # 9. Specular Glow / Optical Halation
+    glow_cfg = params.get("specular_glow", {})
+    if glow_cfg.get("enabled", False):
+        out = apply_specular_glow(
+            out,
+            threshold=float(glow_cfg.get("threshold", 0.78)),
+            strength=float(glow_cfg.get("strength", 0.14)),
+            tint=tuple(glow_cfg.get("tint", [1.0, 0.78, 0.45])),
+            radius=int(glow_cfg.get("radius", 29)),
+        )
+
+    # 10. Optical Framing Vignette
+    vg = params.get("vignette", {})
+    if vg:
+        out = apply_vignette(
+            out,
+            strength=float(vg.get("strength", 0.16)),
+            feather=float(vg.get("feather", 0.84)),
+            center=(0.50, 0.50),
+        )
+
+    # 11. Optional Film Grain (0.0 across HD presets)
+    gr = params.get("film_grain", {})
+    if float(gr.get("amount", 0.0)) > 1e-4:
+        out = apply_film_grain(out, amount=float(gr["amount"]))
+
+    # 12. v3.0 Dual-Scale ISO-Aware Luminance HD Sharpening
+    sh = params.get("sharpen_hd", {})
+    if sh:
+        out = sharpen_hd_modern(
+            out,
+            fine_amount=float(sh.get("fine_amount", 0.54)),
+            medium_amount=float(sh.get("medium_amount", 0.26)),
+            iso=iso,
+        )
+
+    return np.clip(out, 0.0, 1.0).astype(np.float32)
 
 
-def _grade_kodachrome_64(img: np.ndarray) -> np.ndarray:
-    lut = build_gamma_s_curve_lut(gamma=0.94, s_contrast=0.24, highlight_rolloff=0.15)
-    out = apply_lut_curve_float(img, lut)
-    out = cv2.transform(out, _KODACHROME_MATRIX)
-    out = np.clip(out, 0.0, 1.0)
-    out = protect_gamut_and_highlights(out, red_tame=0.16, highlight_rolloff=0.0)
-    return sharpen_hd_modern(out, strength=0.32)
+def _make_studio_preset_fn(canonical_id: str):
+    cat_key = _CATALOG_KEY_MAP[canonical_id]
+    params = _STUDIO_CATALOG_PARAMS[cat_key]
+
+    def _grade(img: np.ndarray, iso: int | None = None) -> np.ndarray:
+        return apply_studio_preset_params(img, params, iso=iso)
+
+    return _grade
 
 
-def _grade_blancoynegro_platino_hd(img: np.ndarray) -> np.ndarray:
-    luma = 0.36 * img[..., 0] + 0.53 * img[..., 1] + 0.11 * img[..., 2]
-    lut = build_gamma_s_curve_lut(gamma=0.93, s_contrast=0.25)
-    luma_u8 = np.clip(luma * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
-    lut_u8 = np.clip(lut * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
-    luma = cv2.LUT(luma_u8, lut_u8).astype(np.float32) * (1.0 / 255.0)
-
-    local_mean = cv2.GaussianBlur(luma, (0, 0), 3.5)
-    luma = np.clip(luma + (luma - local_mean) * 0.24, 0.0, 1.0)
-
-    r = np.clip(luma * 1.008, 0.0, 1.0)
-    g = np.clip(luma * 1.002, 0.0, 1.0)
-    b = np.clip(luma * 0.990 + 0.008 * (1.0 - luma), 0.0, 1.0)
-    bw = np.stack([r, g, b], axis=-1)
-    return sharpen_hd_modern(bw, strength=0.40)
-
-
-def _grade_cinestill_800t(img: np.ndarray) -> np.ndarray:
-    base = build_gamma_s_curve_lut(gamma=0.94, s_contrast=0.20, highlight_rolloff=0.16)
-    sh_w = (1.0 - base) ** 1.5
-    lut_r = np.clip(base - 0.040 * sh_w, 0.0, 1.0)
-    lut_g = np.clip(base + 0.015 * sh_w, 0.0, 1.0)
-    lut_b = np.clip(base + 0.055 * sh_w, 0.0, 1.0)
-    out = _apply_3channel_lut_float(img, lut_r, lut_g, lut_b)
-
-    # Fast halation glow computed at 1/4 resolution then upsampled!
-    h, w, _ = out.shape
-    luma = 0.299 * out[..., 0] + 0.587 * out[..., 1] + 0.114 * out[..., 2]
-    bright_mask = np.clip((luma - 0.72) * (1.0 / 0.28), 0.0, 1.0)
-    if max(h, w) > 256:
-        gw, gh = max(1, w // 4), max(1, h // 4)
-        bm_small = cv2.resize(bright_mask, (gw, gh), interpolation=cv2.INTER_AREA)
-        glow_small = cv2.GaussianBlur(bm_small, (0, 0), 2.0)
-        glow = cv2.resize(glow_small, (w, h), interpolation=cv2.INTER_LINEAR)
-    else:
-        glow = cv2.GaussianBlur(bright_mask, (0, 0), 4.0)
-
-    out[..., 0] += glow * 0.18
-    out[..., 1] += glow * 0.05
-    out[..., 2] -= glow * 0.02
-
-    out = protect_gamut_and_highlights(np.clip(out, 0.0, 1.0), red_tame=0.14, highlight_rolloff=0.0)
-    return sharpen_hd_modern(out, strength=0.30)
-
-
-def _grade_selectivo_platino_hd(img: np.ndarray) -> np.ndarray:
-    bw = _grade_blancoynegro_platino_hd(img)
-    vibrant = _grade_electric_chroma_hd(img)
-
-    r, g, b = img[..., 0], img[..., 1], img[..., 2]
-    warm_dominance = np.clip((r - 0.55 * g - 0.45 * b) * 3.2, 0.0, 1.0)
-    mask = cv2.GaussianBlur(warm_dominance, (5, 5), 1.5)[..., np.newaxis]
-    mask = np.clip(mask * 1.35, 0.0, 1.0)
-    return np.clip(bw * (1.0 - mask) + vibrant * mask, 0.0, 1.0)
-
-
-_PRESET_FUNCTIONS = {
-    "electric_chroma_hd": _grade_electric_chroma_hd,
-    "moderna_definida_hd": _grade_moderna_definida_hd,
-    "editorial_viva_hd": _grade_editorial_viva_hd,
-    "kodachrome_64": _grade_kodachrome_64,
-    "blancoynegro_platino_hd": _grade_blancoynegro_platino_hd,
-    "cinestill_800t": _grade_cinestill_800t,
-    "selectivo_platino_hd": _grade_selectivo_platino_hd,
+_PRESET_FUNCTIONS: dict[str, callable] = {
+    pid: _make_studio_preset_fn(pid) for pid in _CATALOG_KEY_MAP if _CATALOG_KEY_MAP[pid] in _STUDIO_CATALOG_PARAMS
 }
 
 
 def _build_custom_preset_fn(recipe: dict):
-    """Builds a fast grading function from a custom preset recipe dict."""
-    base_preset = recipe.get("base_preset", "none")
+    """Builds a pure float32 grading function from a custom preset recipe dict."""
+    base_preset = resolve_preset_id(recipe.get("base_preset", "none"))
     base_fn = _PRESET_FUNCTIONS.get(base_preset)
     ev = float(recipe.get("ev", 0.0))
     shadows = float(recipe.get("shadows", 0.0))
@@ -354,17 +452,21 @@ def _build_custom_preset_fn(recipe: dict):
     wb_tint = float(recipe.get("wb_tint", 0.0))
     denoise = float(recipe.get("denoise", 0.0))
     sharpen = float(recipe.get("sharpen", 0.0))
+    clarity = float(recipe.get("clarity", 0.0))
+    dehaze = float(recipe.get("dehaze", 0.0))
+    vibrance = float(recipe.get("vibrance", 0.0))
     brightness = float(recipe.get("brightness", 1.0))
     contrast = float(recipe.get("contrast", 1.0))
     saturation = float(recipe.get("saturation", 1.0))
 
     has_dev = any(
-        abs(x) > 1e-4 for x in (ev, shadows, highlights, wb_temp, wb_tint, denoise, sharpen)
+        abs(x) > 1e-4
+        for x in (ev, shadows, highlights, wb_temp, wb_tint, denoise, sharpen, clarity, dehaze, vibrance)
     )
     sat_mat = _saturation_matrix(saturation) if abs(saturation - 1.0) > 1e-3 else None
 
-    def _grade_custom(img: np.ndarray) -> np.ndarray:
-        out = base_fn(img) if base_fn is not None else img.copy()
+    def _grade_custom(img: np.ndarray, iso: int | None = None) -> np.ndarray:
+        out = base_fn(img, iso=iso) if base_fn is not None else img.copy()
         if has_dev:
             out = develop_base_image(
                 out,
@@ -375,6 +477,10 @@ def _build_custom_preset_fn(recipe: dict):
                 wb_tint=wb_tint,
                 denoise=denoise,
                 sharpen=sharpen,
+                clarity=clarity,
+                dehaze=dehaze,
+                vibrance=vibrance,
+                iso=iso,
             )
         if abs(brightness - 1.0) > 1e-3 or abs(contrast - 1.0) > 1e-3:
             out = np.clip((out - 0.5) * contrast + 0.5 + (brightness - 1.0) * 0.5, 0.0, 1.0)
@@ -403,7 +509,7 @@ def register_custom_preset(
     clean_recipe = {
         "name": name,
         "description": description,
-        "base_preset": recipe.get("base_preset", "none"),
+        "base_preset": resolve_preset_id(recipe.get("base_preset", "none")),
         "ev": float(recipe.get("ev", 0.0)),
         "shadows": float(recipe.get("shadows", 0.0)),
         "highlights": float(recipe.get("highlights", 0.0)),
@@ -411,6 +517,9 @@ def register_custom_preset(
         "wb_tint": float(recipe.get("wb_tint", 0.0)),
         "denoise": float(recipe.get("denoise", 0.0)),
         "sharpen": float(recipe.get("sharpen", 0.0)),
+        "clarity": float(recipe.get("clarity", 0.0)),
+        "dehaze": float(recipe.get("dehaze", 0.0)),
+        "vibrance": float(recipe.get("vibrance", 0.0)),
         "brightness": float(recipe.get("brightness", 1.0)),
         "contrast": float(recipe.get("contrast", 1.0)),
         "saturation": float(recipe.get("saturation", 1.0)),
@@ -434,22 +543,24 @@ def register_custom_preset(
     return preset_id
 
 
-def save_custom_presets(filepath: str = CUSTOM_PRESETS_PATH) -> bool:
+def save_custom_presets(filepath: str | None = None) -> bool:
     """Saves all custom preset recipes to disk as JSON."""
+    target = filepath or CUSTOM_PRESETS_PATH
     try:
-        with open(filepath, "w", encoding="utf-8") as f:
+        with open(target, "w", encoding="utf-8") as f:
             json.dump(_CUSTOM_RECIPES, f, indent=2, ensure_ascii=False)
         return True
     except Exception:
         return False
 
 
-def load_custom_presets(filepath: str = CUSTOM_PRESETS_PATH) -> int:
+def load_custom_presets(filepath: str | None = None) -> int:
     """Loads custom preset recipes from disk and registers them."""
-    if not os.path.exists(filepath):
+    target = filepath or CUSTOM_PRESETS_PATH
+    if not os.path.exists(target):
         return 0
     try:
-        with open(filepath, "r", encoding="utf-8") as f:
+        with open(target, "r", encoding="utf-8") as f:
             data = json.load(f)
         count = 0
         if isinstance(data, dict):
@@ -476,17 +587,20 @@ def apply_preset(
     img_float: np.ndarray,
     preset_id: str,
     intensity: float = 1.0,
+    iso: int | None = None,
 ) -> np.ndarray:
     """
-    Applies the selected photographic preset to an RGB float32 array in [0, 1],
-    blended linearly by `intensity` (0.0 to 1.0).
+    Applies the selected v3.0 studio (or custom) preset to an RGB float32 array in [0, 1],
+    blended linearly by `intensity` (0.0 to 1.0), with ISO-adaptive dual-scale HD sharpening.
+    Accepts both canonical GUI IDs and studio `presets_revelado.json` aliases.
     """
     base = np.clip(img_float, 0.0, 1.0).astype(np.float32)
     intensity = float(np.clip(intensity, 0.0, 1.0))
-    if preset_id == "none" or intensity <= 1e-4 or preset_id not in _PRESET_FUNCTIONS:
+    canonical = resolve_preset_id(preset_id)
+    if canonical == "none" or intensity <= 1e-4 or canonical not in _PRESET_FUNCTIONS:
         return base.copy()
 
-    graded = _PRESET_FUNCTIONS[preset_id](base)
+    graded = _PRESET_FUNCTIONS[canonical](base, iso=iso)
     if intensity >= 0.999:
         return graded
     return cv2.addWeighted(base, 1.0 - intensity, graded, intensity, 0.0)
@@ -496,10 +610,11 @@ def generate_preset_thumbnail(
     img_float: np.ndarray,
     preset_id: str,
     size: tuple[int, int] = (112, 76),
+    iso: int | None = None,
 ) -> np.ndarray:
     """
-    Downsamples `img_float` (if not already at target `size`) and renders a fast
-    preview thumbnail (uint8 RGB) with `preset_id` applied.
+    Downsamples `img_float` (if not already at target `size`) and renders a live
+    preview thumbnail (uint8 RGB) using the exact v3.0 studio preset motor.
     """
     target_w, target_h = size
     h, w, _ = img_float.shape
@@ -507,5 +622,5 @@ def generate_preset_thumbnail(
         small_f = img_float
     else:
         small_f = cv2.resize(img_float, (target_w, target_h), interpolation=cv2.INTER_AREA)
-    graded_f = apply_preset(small_f, preset_id, intensity=1.0)
+    graded_f = apply_preset(small_f, preset_id, intensity=1.0, iso=iso)
     return np.clip(graded_f * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)

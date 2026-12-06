@@ -14,10 +14,15 @@ import numpy as np
 from src.processing.raw_developer import denoise_ultra_clean, sharpen_hd_modern
 
 
-def analyze_image(img_float: np.ndarray) -> dict:
+def analyze_image(
+    img_float: np.ndarray,
+    iso: int | None = None,
+    source_resolution: tuple[int, int] | None = None,
+) -> dict:
     """
     Analyzes an RGB float32 image [0, 1] and returns diagnostic metrics,
-    scene classification, optimal preset recommendation, and human-readable tips.
+    scene classification, optimal preset recommendation, ISO/native metadata,
+    and human-readable tips.
     """
     arr = np.clip(img_float, 0.0, 1.0).astype(np.float32)
     h, w, _ = arr.shape
@@ -103,9 +108,28 @@ def analyze_image(img_float: np.ndarray) -> dict:
     else:
         tips.append(f"Buena nitidez estructural (índice {sharpness_score:.0f}).")
 
+    if iso is not None:
+        if iso <= 400:
+            tips.append(
+                f"ISO {iso} detectado: sin suavizado de luminancia para preservar el 100% del detalle nativo."
+            )
+        elif iso <= 1600:
+            tips.append(
+                f"ISO {iso} detectado: limpieza adaptativa float32 1:1 con protección de micro-detalle."
+            )
+        else:
+            tips.append(
+                f"ISO alto ({iso}): NLM residual 1:1 en float32 + enfoque con coring anti-ruido."
+            )
+
+    native_w, native_h = source_resolution if source_resolution else (w, h)
+
     return {
         "width": w,
         "height": h,
+        "native_width": int(native_w),
+        "native_height": int(native_h),
+        "iso": iso,
         "is_square": w == h,
         "mean_luma": round(mean_luma, 3),
         "median_luma": round(p50, 3),
@@ -123,13 +147,21 @@ def analyze_image(img_float: np.ndarray) -> dict:
     }
 
 
-def compute_auto_develop_params(img_float: np.ndarray) -> dict:
+def compute_auto_develop_params(
+    img_float: np.ndarray,
+    iso: int | None = None,
+    with_preset: bool = False,
+) -> dict:
     """
     Calculates optimal non-destructive development parameters (EV, shadows,
-    highlights, white balance, denoise, sharpen, and recommended preset)
-    based on the image histogram and scene analysis.
+    highlights, white balance, ISO-adaptive denoise, dual-scale sharpen, and
+    recommended preset) based on the image histogram, EXIF ISO, and scene analysis.
+
+    When `with_preset=True`, accounts for the studio preset's built-in tone lift
+    (~+0.26 EV, +0.44 shadows) so combining Auto-Develop + a v3.0 studio preset
+    never double-lifts exposure or over-sharpens.
     """
-    metrics = analyze_image(img_float)
+    metrics = analyze_image(img_float, iso=iso)
     mean_luma = metrics["mean_luma"]
     shadow_ratio = metrics["shadow_ratio"]
     highlight_ratio = metrics["highlight_ratio"]
@@ -154,8 +186,30 @@ def compute_auto_develop_params(img_float: np.ndarray) -> dict:
     if mean_luma < 0.35 and wb_temp < 0.04:
         wb_temp = 0.06  # slight golden warmth for shaded portraits
 
-    denoise = 0.45 if mean_luma < 0.35 else 0.30
-    sharpen = 0.45
+    if iso is not None:
+        if iso <= 400:
+            # Chroma-only polish at low ISO (denoise_ultra_clean skips luma blur for ISO <= 400)
+            denoise = 0.15
+            sharpen = 0.45
+        elif iso <= 800:
+            denoise = 0.35
+            sharpen = 0.45
+        elif iso <= 1600:
+            denoise = 0.55
+            sharpen = 0.42
+        else:
+            denoise = 0.72
+            sharpen = 0.38
+    else:
+        denoise = 0.45 if mean_luma < 0.35 else 0.25
+        sharpen = 0.45
+
+    if with_preset:
+        # Studio v3.0 presets already apply ~+0.26 EV, +0.44 shadows, and full dual-scale sharpen
+        ev = float(np.clip(ev - 0.24, -0.55, 0.45))
+        shadows = float(np.clip(shadows - 0.34, 0.0, 0.35))
+        highlights = float(np.clip(highlights - 0.10, 0.0, 0.40))
+        sharpen = round(sharpen * 0.35, 2)
 
     return {
         "ev": round(ev, 2),
@@ -170,17 +224,42 @@ def compute_auto_develop_params(img_float: np.ndarray) -> dict:
     }
 
 
-def compute_smart_square_crop(img_float: np.ndarray) -> tuple[int, int, int, int]:
+VALID_CROP_ASPECTS: dict[str, tuple[int, int]] = {
+    "1:1": (1, 1),
+    "4:5": (4, 5),
+    "5:4": (5, 4),
+    "3:2": (3, 2),
+    "2:3": (2, 3),
+    "16:9": (16, 9),
+    "9:16": (9, 16),
+}
+
+
+def compute_smart_aspect_crop(
+    img_float: np.ndarray,
+    aspect_ratio: str = "1:1",
+) -> tuple[int, int, int, int]:
     """
-    Computes an optimal 1:1 square crop box (x, y, side, side) in image pixel
-    coordinates by maximizing structural gradient + chromatic saliency energy.
+    Computes an optimal crop box `(x, y, crop_w, crop_h)` in pixel coordinates for any
+    supported aspect ratio (`1:1`, `4:5`, `5:4`, `3:2`, `2:3`, `16:9`, `9:16`) by
+    maximizing structural gradient + chromatic saliency energy with gentle center bias.
     """
     h, w, _ = img_float.shape
-    side = min(h, w)
-    if h == w:
-        return (0, 0, side, side)
+    ratio_pair = VALID_CROP_ASPECTS.get(str(aspect_ratio).strip(), (1, 1))
+    rw, rh = ratio_pair
+    target_ratio = rw / float(rh)
+    cur_ratio = w / float(h)
 
-    # Compute saliency map at reduced resolution
+    if abs(cur_ratio - target_ratio) < 1e-3:
+        return (0, 0, w, h)
+
+    if cur_ratio > target_ratio:
+        crop_h = h
+        crop_w = max(1, min(w, int(round(h * target_ratio))))
+    else:
+        crop_w = w
+        crop_h = max(1, min(h, int(round(w / target_ratio))))
+
     luma = 0.299 * img_float[..., 0] + 0.587 * img_float[..., 1] + 0.114 * img_float[..., 2]
     gx = cv2.Sobel(luma, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(luma, cv2.CV_32F, 0, 1, ksize=3)
@@ -188,25 +267,33 @@ def compute_smart_square_crop(img_float: np.ndarray) -> tuple[int, int, int, int
     sat = np.max(img_float, axis=-1) - np.min(img_float, axis=-1)
     saliency = grad * 0.70 + sat * 0.30
 
-    if w > h:
-        # Horizontal image: slide square horizontally
+    if crop_w < w:
         col_energy = np.mean(saliency, axis=0)
-        kernel = np.ones(side, dtype=np.float32) / float(side)
+        kernel = np.ones(crop_w, dtype=np.float32) / float(crop_w)
         scores = np.convolve(col_energy, kernel, mode="valid")
-        # Slight center bias to avoid extreme edge crops
-        centers = np.linspace(-1.0, 1.0, len(scores))
+        centers = np.linspace(-1.0, 1.0, len(scores)) if len(scores) > 1 else np.zeros(1)
         bias = 1.0 - 0.15 * (centers ** 2)
         best_x = int(np.argmax(scores * bias))
-        return (best_x, 0, side, side)
-    else:
-        # Vertical image: slide square vertically
+        return (best_x, 0, crop_w, crop_h)
+
+    if crop_h < h:
         row_energy = np.mean(saliency, axis=1)
-        kernel = np.ones(side, dtype=np.float32) / float(side)
+        kernel = np.ones(crop_h, dtype=np.float32) / float(crop_h)
         scores = np.convolve(row_energy, kernel, mode="valid")
-        centers = np.linspace(-1.0, 1.0, len(scores))
+        centers = np.linspace(-1.0, 1.0, len(scores)) if len(scores) > 1 else np.zeros(1)
         bias = 1.0 - 0.15 * (centers ** 2)
         best_y = int(np.argmax(scores * bias))
-        return (0, best_y, side, side)
+        return (0, best_y, crop_w, crop_h)
+
+    return (0, 0, crop_w, crop_h)
+
+
+def compute_smart_square_crop(img_float: np.ndarray) -> tuple[int, int, int, int]:
+    """
+    Computes an optimal 1:1 square crop box (x, y, side, side) in image pixel
+    coordinates by maximizing structural gradient + chromatic saliency energy.
+    """
+    return compute_smart_aspect_crop(img_float, aspect_ratio="1:1")
 
 
 def strip_ai_watermarks_and_swirl(img_float: np.ndarray) -> np.ndarray:
@@ -237,11 +324,9 @@ def strip_ai_watermarks_and_swirl(img_float: np.ndarray) -> np.ndarray:
 
     blended = denoise_ultra_clean(blended, chroma_strength=10.0, luma_strength=2.5)
 
-    # Sub-pixel Lanczos4 resampling to break frequency-domain steganographic watermarks
-    u8_clean = (np.clip(blended, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+    # Sub-pixel Lanczos4 resampling in pure float32 to break frequency-domain steganographic watermarks
     up_w, up_h = max(2, int(w * 1.25)), max(2, int(h * 1.25))
-    up = cv2.resize(u8_clean, (up_w, up_h), interpolation=cv2.INTER_LANCZOS4)
-    back = cv2.resize(up, (w, h), interpolation=cv2.INTER_LANCZOS4)
-    res = back.astype(np.float32) / 255.0
+    up = cv2.resize(np.clip(blended, 0.0, 1.0).astype(np.float32), (up_w, up_h), interpolation=cv2.INTER_LANCZOS4)
+    res = np.clip(cv2.resize(up, (w, h), interpolation=cv2.INTER_LANCZOS4), 0.0, 1.0)
 
     return sharpen_hd_modern(res, strength=0.38)

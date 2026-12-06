@@ -36,6 +36,7 @@ from src.ui.editor_tab import EditorTab
 from src.ui.start_page import StartPageWidget
 from src.ui.preset_gallery_dock import PresetGalleryDock
 from src.ui.assistant_dock import RevealAssistantDock
+from src.ui.batch_dialog import BatchRevealDialog
 
 import os
 import logging
@@ -132,10 +133,16 @@ class ImageEditorApp(QMainWindow):
 
         save_act = QAction(QIcon.fromTheme("document-save"), "Guardar", self)
         save_act.setShortcut("Ctrl+S")
-        save_act.setToolTip("Exportar imagen revelada (Ctrl+S)")
+        save_act.setToolTip("Exportar imagen revelada a resolución nativa 24MP (Ctrl+S)")
         save_act.triggered.connect(self.save_image)
         toolbar.addAction(save_act)
         self.actions["save"] = save_act
+
+        batch_act = QAction("📂 Lote RAW", self)
+        batch_act.setToolTip("Revelar sesión o lote de fotos RAW 24MP en paralelo (mismo motor que el CLI)")
+        batch_act.triggered.connect(self.open_batch_dialog)
+        toolbar.addAction(batch_act)
+        self.batch_act = batch_act
 
         toolbar.addSeparator()
 
@@ -220,6 +227,12 @@ class ImageEditorApp(QMainWindow):
         toolbar.addAction(insta_crop_act)
         self.actions["insta_1x1"] = insta_crop_act
 
+        straighten_act = QAction("📏 Enderezar", self)
+        straighten_act.setToolTip("Detectar horizonte y enderezar automáticamente con Lanczos4")
+        straighten_act.triggered.connect(self.trigger_auto_straighten)
+        toolbar.addAction(straighten_act)
+        self.actions["auto_straighten"] = straighten_act
+
         clean_ai_act = QAction("🛡️ Limpiar IA", self)
         clean_ai_act.setToolTip("Eliminar marcas de agua IA / C2PA")
         clean_ai_act.triggered.connect(self.trigger_clean_ai_watermark)
@@ -231,6 +244,13 @@ class ImageEditorApp(QMainWindow):
         rembg_act.triggered.connect(self.remove_background)
         toolbar.addAction(rembg_act)
         self.actions["rembg"] = rembg_act
+
+        chat_ia_act = QAction("💬 Chat IA", self)
+        chat_ia_act.setShortcut("Ctrl+Shift+I")
+        chat_ia_act.setToolTip("Abrir y enfocar el Chat IA local integrado (Ctrl+Shift+I, sin Ollama)")
+        chat_ia_act.triggered.connect(self.open_ai_chat)
+        toolbar.addAction(chat_ia_act)
+        self.actions["chat_ia"] = chat_ia_act
 
         toolbar.addSeparator()
 
@@ -458,6 +478,18 @@ class ImageEditorApp(QMainWindow):
         )
         self.sl_sharpen = self.create_reveal_slider(
             layout, "Nitidez HD", 0.0, 1.0, 0.0, fmt=lambda v: f"{int(round(v * 100))}%"
+        )
+        self.sl_clarity = self.create_reveal_slider(
+            layout, "Claridad", 0.0, 1.0, 0.0, fmt=lambda v: f"{int(round(v * 100))}%"
+        )
+        self.sl_dehaze = self.create_reveal_slider(
+            layout, "Antineblina", 0.0, 1.0, 0.0, fmt=lambda v: f"{int(round(v * 100))}%"
+        )
+        self.sl_vibrance = self.create_reveal_slider(
+            layout, "Intensidad Color", -0.5, 1.0, 0.0, fmt=lambda v: f"{int(round(v * 100)):+d}%"
+        )
+        self.sl_straighten = self.create_reveal_slider(
+            layout, "Enderezado", -15.0, 15.0, 0.0, fmt=lambda v: f"{v:+.1f}°"
         )
 
         # Subtle section divider
@@ -795,7 +827,7 @@ class ImageEditorApp(QMainWindow):
         if not isinstance(tab, EditorTab):
             return
         base_rgb = tab.model.get_base_float_rgb()
-        self.preset_dock.update_thumbnails(base_rgb)
+        self.preset_dock.update_thumbnails(base_rgb, iso=tab.model.iso)
         self.preset_dock.sync_from_model(tab.model.active_preset, tab.model.preset_intensity)
         analysis = tab.model.analyze_current_image()
         self.assistant_dock.update_analysis(analysis)
@@ -900,12 +932,24 @@ class ImageEditorApp(QMainWindow):
         current = self.tabs.currentWidget()
         if isinstance(current, EditorTab):
             file_path, _ = QFileDialog.getSaveFileName(
-                self, "Save Image", "", "PNG Files (*.png);;JPG Files (*.jpg)"
+                self,
+                "Exportar Imagen (Resolución Nativa HD)",
+                "",
+                "JPG Files (*.jpg *.jpeg);;PNG Files (*.png);;TIFF Files (*.tif *.tiff)",
             )
             if file_path:
-                if current.save_image(file_path):
-                    logger.info(f"Saved image to: {file_path}")
-                    QMessageBox.information(self, "Success", "Image saved successfully.")
+                QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+                try:
+                    ok = current.save_image(file_path)
+                finally:
+                    QApplication.restoreOverrideCursor()
+                if ok:
+                    exp_sz = current.model.last_exported_size
+                    size_txt = f" ({exp_sz[0]}×{exp_sz[1]})" if exp_sz else ""
+                    logger.info(f"Saved image to: {file_path}{size_txt}")
+                    QMessageBox.information(
+                        self, "Success", f"Image saved successfully{size_txt}."
+                    )
                 else:
                     logger.error(f"Failed to save image to: {file_path}")
                     QMessageBox.warning(self, "Error", "Failed to save image.")
@@ -1020,6 +1064,28 @@ class ImageEditorApp(QMainWindow):
                 self.update_history_ui(current)
                 self.refresh_reveal_panels(current)
 
+    def trigger_auto_straighten(self):
+        self._slider_commit_timer.stop()
+        current = self.tabs.currentWidget()
+        if isinstance(current, EditorTab):
+            current.auto_straighten()
+            self.update_adjustments_ui(current)
+            self.update_history_ui(current)
+
+    def open_batch_dialog(self):
+        initial_dir = ""
+        current = self.tabs.currentWidget()
+        if isinstance(current, EditorTab) and current.model.filepath:
+            initial_dir = os.path.dirname(current.model.filepath)
+        dlg = BatchRevealDialog(initial_dir=initial_dir, parent=self)
+        dlg.exec()
+
+    def open_ai_chat(self):
+        """Shows and raises the local AI Chat dock and places focus directly in the chat input."""
+        self.assistant_dock.show()
+        self.assistant_dock.raise_()
+        self.assistant_dock.chat_input.setFocus()
+
     def trigger_clean_ai_watermark(self):
         self._slider_commit_timer.stop()
         current = self.tabs.currentWidget()
@@ -1044,104 +1110,175 @@ class ImageEditorApp(QMainWindow):
             "wb_temp": m.wb_temp,
             "denoise": m.denoise,
             "sharpen": m.sharpen,
+            "clarity": m.clarity,
+            "dehaze": m.dehaze,
+            "vibrance": m.vibrance,
+            "straighten_angle": m.straighten_angle,
             "brightness": m.brightness,
             "contrast": m.contrast,
             "saturation": m.saturation,
+            "iso": m.iso,
+            "source_resolution": m.source_resolution,
             "scene_type": analysis.get("scene_type", "Desconocida"),
             "recommended_preset": analysis.get("recommended_preset", "electric_chroma_hd"),
         }
 
     def on_chat_command_executed(self, cmd: dict):
-        """Applies the structured preset/adjustment/custom-preset command returned by the Qwen chat agent."""
+        """
+        Applies the structured V2 JSON command returned by the local Qwen chat agent:
+        supports presets, all 13 studio adjustments, geometry (auto_straighten, crop_aspect,
+        crop_box, rotate_90, flip), auto_develop, clean_ai, undo/redo/reset, and saving custom presets
+        — either individually or combined in a single turn.
+        """
         self._slider_commit_timer.stop()
         current = self.tabs.currentWidget()
         if not isinstance(current, EditorTab) or not isinstance(cmd, dict):
             return
 
-        action = cmd.get("action", "update")
+        action = str(cmd.get("action") or "update").lower()
         if action == "undo":
             self.undo_action()
             return
+        if action == "redo":
+            self.redo_action()
+            return
         if action == "reset":
             self.reset_adjustments()
-            return
-        if action == "auto_develop":
-            self.trigger_auto_develop(True)
-            return
-        if action == "smart_crop_1x1":
-            self.trigger_smart_crop_1x1()
-            return
-        if action == "clean_ai":
-            self.trigger_clean_ai_watermark()
             return
 
         m = current.model
         preset_id = cmd.get("preset")
         intensity = cmd.get("preset_intensity")
-        adj = cmd.get("adjustments") or {}
+        adj = {k: v for k, v in (cmd.get("adjustments") or {}).items() if v is not None}
+        geom = dict(cmd.get("geometry") or {})
         save_as = cmd.get("save_preset_as")
 
-        has_changes = bool(preset_id is not None or intensity is not None or adj or save_as)
-        if not has_changes:
+        # Map legacy V1 action aliases into geometry block seamlessly
+        if action == "smart_crop_1x1" and not geom.get("crop_aspect") and not geom.get("crop_box"):
+            geom["crop_aspect"] = "1:1"
+        if action == "auto_straighten":
+            geom["auto_straighten"] = True
+
+        has_geom = bool(
+            geom.get("auto_straighten")
+            or geom.get("crop_aspect") is not None
+            or geom.get("crop_box") is not None
+            or int(geom.get("rotate_90") or 0) != 0
+            or geom.get("flip") is not None
+        )
+        has_global_op = action in ("auto_develop", "clean_ai")
+        has_develop = bool(preset_id is not None or intensity is not None or adj or save_as)
+
+        if not (has_geom or has_global_op or has_develop):
             return
 
-        if preset_id is not None:
-            m.active_preset = preset_id
-        if intensity is not None:
-            m.preset_intensity = float(intensity)
+        did_geom_or_clean = False
 
-        if adj.get("ev") is not None:
-            m.ev = float(adj["ev"])
-        if adj.get("shadows") is not None:
-            m.shadows = float(adj["shadows"])
-        if adj.get("highlights") is not None:
-            m.highlights = float(adj["highlights"])
-        if adj.get("wb_temp") is not None:
-            m.wb_temp = float(adj["wb_temp"])
-        if adj.get("denoise") is not None:
-            m.denoise = float(adj["denoise"])
-        if adj.get("sharpen") is not None:
-            m.sharpen = float(adj["sharpen"])
+        # 1. Global operations that can also be combined with geometry/overrides
+        if action == "clean_ai":
+            m.clean_ai_watermark()
+            did_geom_or_clean = True
 
-        if adj.get("brightness") is not None:
-            m.brightness = float(adj["brightness"])
-        if adj.get("contrast") is not None:
-            m.contrast = float(adj["contrast"])
-        if adj.get("saturation") is not None:
-            m.saturation = float(adj["saturation"])
+        if action == "auto_develop":
+            # Apply recommended preset unless the command explicitly specified a preset override
+            m.auto_develop(apply_recommended_preset=(preset_id is None))
 
-        if save_as:
-            from src.processing.preset_engine import register_custom_preset
-            recipe = {
-                "base_preset": m.active_preset if not str(m.active_preset).startswith("custom_") else "none",
-                "ev": m.ev,
-                "shadows": m.shadows,
-                "highlights": m.highlights,
-                "wb_temp": m.wb_temp,
-                "wb_tint": m.wb_tint,
-                "denoise": m.denoise,
-                "sharpen": m.sharpen,
-                "brightness": m.brightness,
-                "contrast": m.contrast,
-                "saturation": m.saturation,
-            }
-            new_pid = register_custom_preset(
-                name=save_as,
-                recipe=recipe,
-                description=f"Preset personalizado ({save_as}) creado por chat IA.",
-            )
-            m._reset_parameters()
-            m.active_preset = new_pid
-            m.preset_intensity = 1.0
-            m._invalidate_caches()
-            self.preset_dock.refresh_preset_list(m.get_base_float_rgb())
+        # 2. Geometry operations (recorded in _geo_ops for native 24MP export)
+        rot_angle = int(geom.get("rotate_90") or 0)
+        if rot_angle in (90, -90, 180):
+            m.rotate(rot_angle)
+            did_geom_or_clean = True
 
-        m._update_display_image()
+        flip_dir = geom.get("flip")
+        if flip_dir in ("horizontal", "vertical"):
+            m.flip(horizontal=(flip_dir == "horizontal"))
+            did_geom_or_clean = True
+
+        if geom.get("auto_straighten"):
+            m.auto_straighten()
+
+        crop_box = geom.get("crop_box")
+        crop_aspect = geom.get("crop_aspect")
+        if isinstance(crop_box, (list, tuple)) and len(crop_box) == 4:
+            if m.crop_normalized(tuple(float(v) for v in crop_box)):
+                did_geom_or_clean = True
+        elif isinstance(crop_aspect, str) and crop_aspect:
+            if m.smart_crop_aspect(crop_aspect):
+                did_geom_or_clean = True
+
+        # 3. Preset + Intensity + 13 v3.0 Parametric Adjustments
+        if has_develop:
+            if preset_id is not None:
+                m.active_preset = preset_id
+            if intensity is not None:
+                m.preset_intensity = float(intensity)
+
+            if adj.get("ev") is not None:
+                m.ev = float(adj["ev"])
+            if adj.get("shadows") is not None:
+                m.shadows = float(adj["shadows"])
+            if adj.get("highlights") is not None:
+                m.highlights = float(adj["highlights"])
+            if adj.get("wb_temp") is not None:
+                m.wb_temp = float(adj["wb_temp"])
+            if adj.get("denoise") is not None:
+                m.denoise = float(adj["denoise"])
+            if adj.get("sharpen") is not None:
+                m.sharpen = float(adj["sharpen"])
+            if adj.get("clarity") is not None:
+                m.clarity = float(adj["clarity"])
+            if adj.get("dehaze") is not None:
+                m.dehaze = float(adj["dehaze"])
+            if adj.get("vibrance") is not None:
+                m.vibrance = float(adj["vibrance"])
+            if adj.get("straighten_angle") is not None:
+                m.straighten_angle = float(adj["straighten_angle"])
+
+            if adj.get("brightness") is not None:
+                m.brightness = float(adj["brightness"])
+            if adj.get("contrast") is not None:
+                m.contrast = float(adj["contrast"])
+            if adj.get("saturation") is not None:
+                m.saturation = float(adj["saturation"])
+
+            if save_as:
+                from src.processing.preset_engine import register_custom_preset
+                recipe = {
+                    "base_preset": m.active_preset if not str(m.active_preset).startswith("custom_") else "none",
+                    "ev": m.ev,
+                    "shadows": m.shadows,
+                    "highlights": m.highlights,
+                    "wb_temp": m.wb_temp,
+                    "wb_tint": m.wb_tint,
+                    "denoise": m.denoise,
+                    "sharpen": m.sharpen,
+                    "clarity": m.clarity,
+                    "dehaze": m.dehaze,
+                    "vibrance": m.vibrance,
+                    "brightness": m.brightness,
+                    "contrast": m.contrast,
+                    "saturation": m.saturation,
+                }
+                new_pid = register_custom_preset(
+                    name=save_as,
+                    recipe=recipe,
+                    description=f"Preset personalizado ({save_as}) creado por chat IA.",
+                )
+                m._reset_parameters()
+                m.active_preset = new_pid
+                m.preset_intensity = 1.0
+                m._invalidate_caches()
+                self.preset_dock.refresh_preset_list(m.get_base_float_rgb())
+
+            m._update_display_image()
+            m.push_state("Ajuste por Chat IA")
+
         current.update_canvas()
-        m.push_state("Ajuste por Chat IA")
         self.update_adjustments_ui(current)
         self.preset_dock.sync_from_model(m.active_preset, m.preset_intensity)
         self.update_history_ui(current)
+        if did_geom_or_clean:
+            self.refresh_reveal_panels(current)
 
     def set_draw_mode(self, mode):
         draw_actions = [
@@ -1242,6 +1379,10 @@ class ImageEditorApp(QMainWindow):
                 wb_temp=self.sl_wb_temp.value() / 100.0,
                 denoise=self.sl_denoise.value() / 100.0,
                 sharpen=self.sl_sharpen.value() / 100.0,
+                clarity=self.sl_clarity.value() / 100.0,
+                dehaze=self.sl_dehaze.value() / 100.0,
+                vibrance=self.sl_vibrance.value() / 100.0,
+                straighten_angle=self.sl_straighten.value() / 100.0,
             )
 
     def reset_adjustments(self):
@@ -1310,6 +1451,10 @@ class ImageEditorApp(QMainWindow):
             self.sl_wb_temp,
             self.sl_denoise,
             self.sl_sharpen,
+            self.sl_clarity,
+            self.sl_dehaze,
+            self.sl_vibrance,
+            self.sl_straighten,
         ]
         for sl in sliders:
             sl.blockSignals(True)
@@ -1323,6 +1468,10 @@ class ImageEditorApp(QMainWindow):
         self.sl_wb_temp.setValue(int(round(tab.model.wb_temp * 100)))
         self.sl_denoise.setValue(int(round(tab.model.denoise * 100)))
         self.sl_sharpen.setValue(int(round(tab.model.sharpen * 100)))
+        self.sl_clarity.setValue(int(round(tab.model.clarity * 100)))
+        self.sl_dehaze.setValue(int(round(tab.model.dehaze * 100)))
+        self.sl_vibrance.setValue(int(round(tab.model.vibrance * 100)))
+        self.sl_straighten.setValue(int(round(tab.model.straighten_angle * 100)))
 
         for sl in sliders:
             sl.blockSignals(False)
@@ -1340,6 +1489,10 @@ class ImageEditorApp(QMainWindow):
             (self.sl_wb_temp, 0),
             (self.sl_denoise, 0),
             (self.sl_sharpen, 0),
+            (self.sl_clarity, 0),
+            (self.sl_dehaze, 0),
+            (self.sl_vibrance, 0),
+            (self.sl_straighten, 0),
         ]
         for sl, val in sliders:
             sl.blockSignals(True)

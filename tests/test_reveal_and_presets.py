@@ -677,3 +677,138 @@ def test_interactive_history_jump_and_decluttered_ui(qtbot, tmp_path, synthetic_
     assert len(model.history) == prev_len + 2
     assert pytest.approx(model.history[-1]["preset_intensity"], 0.01) == 0.60
 
+
+def test_v3_float32_16bit_lut_and_iso_adaptive_pipeline(tmp_path):
+    """Verifies v3.0 16-bit float32 LUT precision, ISO-adaptive FBDD/denoise/sharpen, and auto-develop ISO scaling."""
+    from src.processing.raw_developer import (
+        read_raw_iso,
+        apply_lut_curve_float,
+        build_gamma_s_curve_lut,
+    )
+
+    # 1. 16-bit float32 LUT preserves sub-8-bit shadow tonal steps (zero 8-bit quantization banding)
+    fine_shadow_ramp = np.linspace(0.010, 0.014, 16, dtype=np.float32).reshape(4, 4, 1)
+    fine_shadow_rgb = np.repeat(fine_shadow_ramp, 3, axis=2)
+    lut16 = build_gamma_s_curve_lut(gamma=0.75, n_entries=65536)
+    lifted = apply_lut_curve_float(fine_shadow_rgb, lut16)
+    unique_vals = np.unique(lifted[..., 0])
+    assert len(unique_vals) == 16  # 8-bit cv2.LUT would collapse all 16 values into <= 2 levels!
+
+    # 2. ISO-adaptive FBDD selection in load_raw_16bit (Off for ISO <= 800, Light for ISO >= 1000)
+    fake_raw_obj = MagicMock()
+    fake_raw_obj.__enter__.return_value = fake_raw_obj
+    fake_raw_obj.postprocess.return_value = np.full((32, 48, 3), 32000, dtype=np.uint16)
+
+    with patch("src.processing.raw_developer.rawpy") as mock_rawpy:
+        mock_rawpy.HighlightMode.Blend = 2
+        mock_rawpy.HighlightMode.Clip = 0
+        mock_rawpy.DemosaicAlgorithm.AHD = 3
+        mock_rawpy.FBDDNoiseReductionMode.Off = 0
+        mock_rawpy.FBDDNoiseReductionMode.Light = 1
+        mock_rawpy.imread.return_value = fake_raw_obj
+
+        load_raw_16bit("/tmp/low.ARW", half_size=False, iso=100)
+        assert fake_raw_obj.postprocess.call_args.kwargs["fbdd_noise_reduction"] == 0
+        assert fake_raw_obj.postprocess.call_args.kwargs["half_size"] is False
+        assert fake_raw_obj.postprocess.call_args.kwargs["demosaic_algorithm"] == 3
+
+        load_raw_16bit("/tmp/high.ARW", half_size=False, iso=3200)
+        assert fake_raw_obj.postprocess.call_args.kwargs["fbdd_noise_reduction"] == 1
+
+    # 3. ISO-adaptive denoise_ultra_clean: zero luma blur at ISO <= 400 (standard strength), clean NLM at ISO 3200
+    rng = np.random.default_rng(42)
+    tex = np.clip(0.5 + 0.12 * rng.standard_normal((64, 64)), 0.0, 1.0).astype(np.float32)
+    gray_rgb = np.stack([tex, tex, tex], axis=-1)  # pure luma texture (Cb=Cr=0)
+    dn_low_iso = denoise_ultra_clean(gray_rgb, chroma_strength=12.0, luma_strength=2.5, iso=100)
+    assert np.allclose(dn_low_iso, gray_rgb, atol=2e-3)
+
+    dn_high_iso = denoise_ultra_clean(gray_rgb, chroma_strength=12.0, luma_strength=3.5, iso=3200)
+    assert float(np.std(dn_high_iso[..., 0])) < float(np.std(gray_rgb[..., 0]))
+
+    # 4. Dual-scale ISO-aware sharpen_hd_modern enhances real edges while coring shadow noise at high ISO
+    edge = np.full((64, 64, 3), 0.35, dtype=np.float32)
+    edge[:, 32:, :] = 0.65
+    sh_low = sharpen_hd_modern(edge, strength=0.45, iso=100)
+    sh_high = sharpen_hd_modern(edge, strength=0.45, iso=3200)
+    assert sh_low.shape == edge.shape and sh_high.shape == edge.shape
+    assert float(sh_low[:, 32, 0].mean()) > float(edge[:, 32, 0].mean())
+
+    # 5. ISO-aware auto-develop scales denoise cleanly with ISO
+    sample = np.full((64, 64, 3), 0.45, dtype=np.float32)
+    p_low = compute_auto_develop_params(sample, iso=100)
+    p_mid = compute_auto_develop_params(sample, iso=800)
+    p_high = compute_auto_develop_params(sample, iso=3200)
+    assert p_low["denoise"] < p_mid["denoise"] < p_high["denoise"]
+    assert p_low["analysis"]["iso"] == 100
+
+    # 6. read_raw_iso handles nonexistent files and standard PNGs gracefully
+    assert read_raw_iso(str(tmp_path / "missing.ARW")) is None
+    png_path = tmp_path / "no_exif.png"
+    Image.new("RGB", (16, 16), (120, 130, 140)).save(str(png_path))
+    assert read_raw_iso(str(png_path)) is None
+
+
+def test_full_resolution_export_and_geo_replay(tmp_path):
+    """
+    Verifies that loading an image larger than MAX_WORKING_DIMENSION uses a 1440px
+    interactive proxy while `save_image()` exports at FULL native resolution replaying
+    rotations, flips, crops, presets, and Undo/Redo history accurately.
+    """
+    from PyQt6.QtCore import QRectF
+    from src.model.shapes import RectShape
+
+    # Create a 2400x1600 source PNG (> MAX_WORKING_DIMENSION=1440)
+    h, w = 1600, 2400
+    y = np.linspace(0.1, 0.9, h, dtype=np.float32)[:, None]
+    x = np.linspace(0.1, 0.9, w, dtype=np.float32)[None, :]
+    rgb = np.stack(
+        [
+            np.broadcast_to(x, (h, w)),
+            np.broadcast_to(y, (h, w)),
+            np.full((h, w), 0.4, dtype=np.float32),
+        ],
+        axis=-1,
+    )
+    src_path = tmp_path / "highres_2400x1600.png"
+    float_to_pil(rgb).convert("RGB").save(str(src_path))
+
+    model = ImageModel()
+    assert model.load_image(str(src_path))
+    # Proxy downscaled for fast 60 FPS canvas interaction, native resolution tracked
+    assert model.original_image.size == (1440, 960)
+    assert model.source_resolution == (2400, 1600)
+
+    # Apply preset + reveal + vector shape and export -> must be full 2400x1600!
+    model.set_reveal_params(ev=0.20, shadows=0.25, sharpen=0.40)
+    model.set_preset("moderna_definida_hd", intensity=0.9)
+    r = RectShape()
+    r.rect = QRectF(100, 100, 200, 150)
+    model.add_shape(r)
+
+    full_jpg = tmp_path / "export_full.jpg"
+    assert model.save_image(str(full_jpg))
+    assert model.last_exported_size == (2400, 1600)
+    with Image.open(str(full_jpg)) as saved:
+        assert saved.size == (2400, 1600)
+
+    # Apply 90° rotation + flip + Smart 1:1 crop -> full-res export must be 1600x1600 (NOT 960x960!)
+    model.rotate(90)
+    model.flip(horizontal=True)
+    assert model.smart_crop_square_1x1()
+    assert model.original_image.size == (960, 960)
+
+    crop_jpg = tmp_path / "export_1x1_full.jpg"
+    assert model.save_image(str(crop_jpg))
+    assert model.last_exported_size == (1600, 1600)
+    with Image.open(str(crop_jpg)) as saved_sq:
+        assert saved_sq.size == (1600, 1600)
+
+    # Undo Smart Crop 1:1 -> exporting must immediately restore 1600x2400 rotated full resolution!
+    assert model.undo()
+    undone_png = tmp_path / "export_after_undo.png"
+    assert model.save_image(str(undone_png))
+    assert model.last_exported_size == (1600, 2400)
+    with Image.open(str(undone_png)) as saved_u:
+        assert saved_u.size == (1600, 2400)
+
+

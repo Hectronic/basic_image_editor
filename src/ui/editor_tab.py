@@ -97,6 +97,10 @@ class EditorTab(QWidget):
         wb_tint=None,
         denoise=None,
         sharpen=None,
+        clarity=None,
+        dehaze=None,
+        vibrance=None,
+        straighten_angle=None,
     ):
         self.model.set_reveal_params(
             ev=ev,
@@ -106,8 +110,18 @@ class EditorTab(QWidget):
             wb_tint=wb_tint,
             denoise=denoise,
             sharpen=sharpen,
+            clarity=clarity,
+            dehaze=dehaze,
+            vibrance=vibrance,
+            straighten_angle=straighten_angle,
         )
         self.update_canvas()
+
+    def auto_straighten(self) -> float:
+        angle = self.model.auto_straighten()
+        self.update_canvas()
+        self.history_updated.emit()
+        return angle
 
     def apply_preset(self, preset_id: str, intensity: float = 1.0, push_history: bool = True):
         self.model.set_preset(preset_id, intensity=intensity, push_history=push_history)
@@ -121,6 +135,20 @@ class EditorTab(QWidget):
             self.update_canvas()
             self.history_updated.emit()
         return res
+
+    def smart_crop_aspect(self, aspect_ratio: str = "1:1") -> bool:
+        if self.model.smart_crop_aspect(aspect_ratio=aspect_ratio):
+            self.update_canvas()
+            self.history_updated.emit()
+            return True
+        return False
+
+    def crop_normalized(self, box_norm: tuple[float, float, float, float]) -> bool:
+        if self.model.crop_normalized(box_norm):
+            self.update_canvas()
+            self.history_updated.emit()
+            return True
+        return False
 
     def smart_crop_square_1x1(self) -> bool:
         if self.model.smart_crop_square_1x1():

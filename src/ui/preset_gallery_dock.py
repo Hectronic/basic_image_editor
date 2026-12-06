@@ -156,11 +156,11 @@ class PresetGalleryDock(QDockWidget):
         if base_rgb_float is not None:
             self.update_thumbnails(base_rgb_float)
 
-    def update_thumbnails(self, base_rgb_float: np.ndarray | None):
+    def update_thumbnails(self, base_rgb_float: np.ndarray | None, iso: int | None = None):
         """Renders live preview thumbnails for every preset using a single 88x58 downsample."""
         if base_rgb_float is None:
             return
-        img_id = id(base_rgb_float)
+        img_id = (id(base_rgb_float), iso)
         if self._last_thumb_img_id == img_id:
             return
         self._last_thumb_img_id = img_id
@@ -170,7 +170,7 @@ class PresetGalleryDock(QDockWidget):
         for i in range(self.list_widget.count()):
             item = self.list_widget.item(i)
             preset_id = item.data(Qt.ItemDataRole.UserRole)
-            thumb_u8 = generate_preset_thumbnail(small_f, preset_id, size=(88, 58))
+            thumb_u8 = generate_preset_thumbnail(small_f, preset_id, size=(88, 58), iso=iso)
             h, w, _ = thumb_u8.shape
             qimg = QImage(thumb_u8.data, w, h, w * 3, QImage.Format.Format_RGB888)
             item.setIcon(QIcon(QPixmap.fromImage(qimg.copy())))
