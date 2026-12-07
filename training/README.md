@@ -14,14 +14,14 @@ Esta carpeta contiene el pipeline completo, autocontenido y reproducible para en
   - **100 conversaciones multi-turno** (suavizado conservando preset activo, refinamientos, seguimiento de geometría y deshacer/rehacer).
   - **151 *hard-negatives* de cero edición (~14.3 %)**: preguntas sobre cada uno de los 10 presets, negaciones explícitas (*"solo estoy mirando"*) y defensa contra *prompt injection*.
 
-## Modelos Pre-entrenados V2 en GitHub Releases (`models-v2`)
+## Modelos Pre-entrenados Lumen en GitHub Releases (`models-v2`)
 
-Los pesos cuantizados **GGUF (`Q4_K_M`)** y los adaptadores **LoRA (`.safetensors`)** están publicados como *assets* de la Release [`models-v2`](https://github.com/Hectronic/basic_image_editor/releases/tag/models-v2) para mantener el repositorio Git ligero:
-- `qwen2.5-1.5b-photo-v2.gguf` (941 MB) — **100 % JSON crudo**, **98.3 % esquema V2**, **96.2 % recall ajustes**, **89.5 % geometría** (`eval_loss=0.03065`).
-- `qwen2.5-0.5b-photo-v2.gguf` (380 MB) — **98.3 % JSON crudo**, **95.5 % preset**, **0.0 % falsos positivos**, 2.9s en CPU.
+El editor ofrece exclusivamente los dos modelos fine-tuneados de la familia **Lumen**, cuyos pesos cuantizados **GGUF (`Q4_K_M`)** y adaptadores **LoRA (`.safetensors`)** están publicados como *assets* de la Release [`models-v2`](https://github.com/Hectronic/basic_image_editor/releases/tag/models-v2) para mantener el repositorio Git ligero:
+- **`Lumen Robusta`** (`models/lumen-robusta.gguf` ← `qwen2.5-1.5b-photo-v2.gguf`, 941 MB) — **100 % JSON crudo**, **98.3 % esquema V2**, **96.2 % recall ajustes**, **89.5 % geometría** (`eval_loss=0.03065`).
+- **`Lumen Ligera`** (`models/lumen-ligera.gguf` ← `qwen2.5-0.5b-photo-v2.gguf`, 380 MB) — **98.3 % JSON crudo**, **95.5 % preset**, **0.0 % falsos positivos**, 2.9s en CPU.
 - `lora-qwen2.5-1.5b-photo-v2.tar.gz` y `lora-qwen2.5-0.5b-photo-v2.tar.gz` — adaptadores PEFT/LoRA reutilizables.
 
-Al clonar el repositorio en otro PC y seleccionar cualquiera de los modelos V2 en `💬 Chat IA` (`Ctrl+Shift+I`), **Basic Image Editor lo descarga automáticamente** en `models/` sin necesidad de Ollama ni pasos manuales. Reportes completos de evaluación en [`training/reports/`](reports/).
+Al clonar el repositorio en otro PC y seleccionar **`Lumen Robusta`** o **`Lumen Ligera`** en `💬 Chat IA` (`Ctrl+Shift+I`), **Basic Image Editor lo descarga automáticamente** en `models/` sin necesidad de Ollama ni pasos manuales. Reportes completos de evaluación en [`training/reports/`](reports/).
 
 ## Ciclo Continuo con Valoraciones del Usuario (`user_feedback.jsonl`)
 
@@ -33,8 +33,8 @@ Cada conversación en el **Chat IA Local** de Basic Image Editor se registra aut
 
 Forma rápida (comprueba CUDA, ingesta `👍`, entrena, fusiona FP16, exporta GGUF `Q4_K_M` y evalúa los 60 casos holdout):
 ```bash
-./training/scripts/train_v2.sh              # V2 1.5B (Recomendado -> models/qwen2.5-1.5b-photo-v2.gguf)
-./training/scripts/train_v2.sh --size 0.5b  # V2 0.5B (~380 MB -> models/qwen2.5-0.5b-photo-v2.gguf)
+./training/scripts/train_v2.sh                # Lumen Robusta (1.5B -> models/lumen-robusta.gguf)
+./training/scripts/train_v2.sh --size ligera  # Lumen Ligera (0.5B ~380 MB -> models/lumen-ligera.gguf)
 ```
 
 Ejecuta los pasos manualmente desde la raíz del repositorio (`basic_image_editor/`):
@@ -76,18 +76,18 @@ training/.venv/bin/python3 training/scripts/merge_lora.py \
 ### 4. Exportar a GGUF `Q4_K_M` e instalar en `models/` (autodetectado por el editor)
 ```bash
 ./training/scripts/export_gguf.sh \
-  --fused-dir training/outputs/photo-assistant-1.5b-v2-fused \
-  --name photo-assistant-1.5b-v2 \
+  --fused-dir training/outputs/lumen-robusta-fused \
+  --name lumen-robusta \
   --quant Q4_K_M \
-  --install-to models/qwen2.5-1.5b-photo-v2.gguf
+  --install-to models/lumen-robusta.gguf
 ```
-Al existir `models/qwen2.5-1.5b-photo-v2.gguf`, **Basic Image Editor** lo autoselecciona automáticamente en `💬 Chat IA` (`Ctrl+Shift+I`) con prioridad `Foto v2` > `Foto v1` > `Base`.
+Al existir `models/lumen-robusta.gguf`, **Basic Image Editor** lo autoselecciona automáticamente en `💬 Chat IA` (`Ctrl+Shift+I`) con prioridad **`Lumen Robusta`** → **`Lumen Ligera`**.
 
 ### 5. Evaluar Base vs Fine-Tuned sobre los 60 casos holdout V2
 ```bash
 ./venv/bin/python3 training/scripts/evaluate_holdout.py \
   --base-model models/qwen2.5-1.5b-instruct.gguf \
-  --ft-model models/qwen2.5-1.5b-photo-v2.gguf
+  --ft-model models/lumen-robusta.gguf
 ```
 
 ## Alternativa Apple Silicon (macOS con MLX)

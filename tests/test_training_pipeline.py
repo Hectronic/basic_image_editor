@@ -14,11 +14,15 @@ from PIL import Image
 from src.model.image_model import ImageModel
 from src.processing.llm_chat_agent import (
     EMBEDDED_QWEN_MODELS,
+    LUMEN_LIGERA_LABEL,
+    LUMEN_ROBUSTA_LABEL,
     VALID_CROP_ASPECTS,
     build_system_prompt,
     empty_geometry,
+    get_model_display_name,
     get_model_status,
     has_geometry_changes,
+    list_embedded_qwen_models,
     normalize_agent_response,
     parse_natural_language_fallback,
     query_qwen_agent,
@@ -42,22 +46,36 @@ def _load_module(name: str, path: Path):
 
 
 def test_v2_models_registration_priority_and_local_status(tmp_path):
-    assert "Qwen 2.5 1.5B (Foto v2 Fine-Tuned)" in EMBEDDED_QWEN_MODELS
-    assert "Qwen 2.5 0.5B (Foto v2 Fine-Tuned)" in EMBEDDED_QWEN_MODELS
-    assert "Qwen 2.5 0.5B (Foto v1 Fine-Tuned)" in EMBEDDED_QWEN_MODELS
+    # ONLY the 2 curated fine-tuned Lumen models are exposed (Robusta & Ligera)
+    assert list(EMBEDDED_QWEN_MODELS.keys()) == [LUMEN_ROBUSTA_LABEL, LUMEN_LIGERA_LABEL]
+    assert EMBEDDED_QWEN_MODELS[LUMEN_ROBUSTA_LABEL] == "lumen-robusta.gguf"
+    assert EMBEDDED_QWEN_MODELS[LUMEN_LIGERA_LABEL] == "lumen-ligera.gguf"
 
-    # Priority: v2 1.5B > v2 0.5B > v1 0.5B > base 0.5B (zero Ollama)
-    assert select_best_local_model(str(tmp_path)) == "Qwen 2.5 0.5B (Integrado Rápido)"
-
+    # Even if stray base or v1 GGUFs exist on disk, UI selector exposes ONLY Lumen Robusta & Ligera
+    (tmp_path / "qwen2.5-0.5b-instruct.gguf").write_bytes(b"base" * 1024)
+    (tmp_path / "qwen2.5-1.5b-instruct.gguf").write_bytes(b"base" * 1024)
     (tmp_path / "qwen2.5-0.5b-photo-v1.gguf").write_bytes(b"v1" * 1024)
-    assert select_best_local_model(str(tmp_path)) == "Qwen 2.5 0.5B (Foto v1 Fine-Tuned)"
+    assert list_embedded_qwen_models(str(tmp_path)) == [LUMEN_ROBUSTA_LABEL, LUMEN_LIGERA_LABEL]
 
-    (tmp_path / "qwen2.5-1.5b-photo-v2.gguf").write_bytes(b"v2" * 2048)
-    assert select_best_local_model(str(tmp_path)) == "Qwen 2.5 1.5B (Foto v2 Fine-Tuned)"
+    # Empty fine-tuned models -> defaults to Lumen Ligera (fast ~380 MB initial auto-download)
+    assert select_best_local_model(str(tmp_path)) == LUMEN_LIGERA_LABEL
 
-    status = get_model_status("Qwen 2.5 1.5B (Foto v2 Fine-Tuned)", models_dir=str(tmp_path))
+    # Legacy V2 filename on disk is recognized transparently without re-downloading
+    (tmp_path / "qwen2.5-0.5b-photo-v2.gguf").write_bytes(b"ligera" * 1024)
+    assert resolve_model_path(LUMEN_LIGERA_LABEL, models_dir=str(tmp_path)).endswith("qwen2.5-0.5b-photo-v2.gguf")
+    assert select_best_local_model(str(tmp_path)) == LUMEN_LIGERA_LABEL
+
+    # Installing Lumen Robusta takes top priority
+    (tmp_path / "lumen-robusta.gguf").write_bytes(b"robusta" * 2048)
+    assert select_best_local_model(str(tmp_path)) == LUMEN_ROBUSTA_LABEL
+
+    status = get_model_status(LUMEN_ROBUSTA_LABEL, models_dir=str(tmp_path))
     assert status["exists"] is True
+    assert status["display_name"] == "Lumen Robusta"
+    assert status["can_auto_download"] is True
+    assert "Lumen Robusta" in status["status_text"]
     assert "Sin Ollama" in status["status_text"]
+    assert get_model_display_name("lumen-ligera.gguf") == "Lumen Ligera"
 
     prompt = build_system_prompt(
         {"iso": 3200, "clarity": 0.25, "dehaze": 0.15, "vibrance": 0.2, "straighten_angle": 1.2}
@@ -251,7 +269,8 @@ def test_gui_local_chat_toolbar_badges_json_and_multi_command_execution(qtbot, t
             "flip": None,
         },
         "save_preset_as": "Mi Retrato Chat",
-        "model_used": "qwen2.5-0.5b-photo-v1.gguf",
+        "model_used": "lumen-robusta.gguf",
+        "model_label": "Lumen Robusta",
         "latency_ms": 420.0,
         "badges": summarize_command_badges(
             {
@@ -273,11 +292,15 @@ def test_gui_local_chat_toolbar_badges_json_and_multi_command_execution(qtbot, t
     assert abs((cw / ch) - 0.8) < 0.03
     assert tab.model.active_preset.startswith("custom_")
 
-    # Verify badges and JSON rendered in chat browser
+    # Verify badges, Lumen branding, and JSON rendered in chat browser
     html_text = win.assistant_dock.chat_browser.toHtml()
     assert "4:5" in html_text
     assert "editorial_viva_hd" in html_text
-    assert "qwen2.5-0.5b-photo-v1.gguf" in html_text
+    assert "Lumen Robusta" in html_text
+    assert [win.assistant_dock.model_combo.itemText(i) for i in range(win.assistant_dock.model_combo.count())] == [
+        LUMEN_ROBUSTA_LABEL,
+        LUMEN_LIGERA_LABEL,
+    ]
 
     # Test rotate, flip, crop_box, undo, redo via chat command
     win.on_chat_command_executed({"action": "update", "geometry": {"rotate_90": -90}})
@@ -348,10 +371,10 @@ def test_prepared_v2_datasets_valid_and_zero_holdout_leak():
     assert not prep.is_valid_record(bad_zero)[0]
 
 
-def test_live_local_gguf_v1_inference_if_present():
-    """End-to-end live check with local GGUF in-process (zero Ollama) when models/qwen2.5-0.5b-photo-v1.gguf exists."""
-    v1_path = resolve_model_path("Qwen 2.5 0.5B (Foto v1 Fine-Tuned)")
-    if not os.path.exists(v1_path):
+def test_live_local_gguf_lumen_inference_if_present():
+    """End-to-end live check with local fine-tuned Lumen Ligera GGUF in-process (zero Ollama)."""
+    ligera_path = resolve_model_path(LUMEN_LIGERA_LABEL)
+    if not os.path.exists(ligera_path):
         return
     state = {
         "active_preset": "none",
@@ -376,10 +399,11 @@ def test_live_local_gguf_v1_inference_if_present():
     res = query_qwen_agent(
         "Endereza el horizonte, recorta a 4:5 y aplica Editorial Viva HD al 85%",
         state,
-        model_name="Qwen 2.5 0.5B (Foto v1 Fine-Tuned)",
+        model_name=LUMEN_LIGERA_LABEL,
         auto_download=False,
     )
-    assert res["model_used"] == "qwen2.5-0.5b-photo-v1.gguf"
+    assert res["model_used"] == "lumen-ligera.gguf"
+    assert res["model_label"] == "Lumen Ligera"
     assert res["preset"] == "editorial_viva_hd"
     assert res["preset_intensity"] == 0.85
     assert res["geometry"]["auto_straighten"] is True
