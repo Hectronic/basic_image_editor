@@ -14,7 +14,7 @@ import math
 import os
 import cv2
 import numpy as np
-from PIL import Image, ImageEnhance, ImageQt
+from PIL import Image, ImageEnhance, ImageOps, ImageQt
 
 from src.processing.raw_developer import (
     is_raw_file,
@@ -28,13 +28,23 @@ from src.processing.batch_developer import (
     detect_horizon_angle,
     rotate_and_crop_float,
 )
-from src.processing.preset_engine import apply_preset, get_preset_metadata, resolve_preset_id
+from src.processing.preset_engine import (
+    NEUTRAL_SLIDER_VALUES,
+    apply_preset,
+    get_preset_metadata,
+    get_preset_slider_values,
+    resolve_preset_id,
+)
 from src.processing.reveal_assistant import (
     analyze_image,
     compute_auto_develop_params,
     compute_smart_aspect_crop,
     compute_smart_square_crop,
     strip_ai_watermarks_and_swirl,
+)
+from src.processing.ai_inpainter import (
+    inpaint_rgb_float,
+    rasterize_normalized_strokes,
 )
 
 logger = logging.getLogger(__name__)
@@ -117,6 +127,7 @@ class ImageModel:
 
     def __init__(self):
         self.original_image = None  # PIL RGBA working proxy (for fast 60 FPS canvas interaction)
+        self._source_proxy_image = None  # Untouched initial working proxy for lossless version switching
         self.display_image = None   # Final PIL RGBA proxy ready for display
         self.preview_image = None   # Intermediate PIL RGBA proxy
         self.is_raw = False
@@ -146,9 +157,10 @@ class ImageModel:
         self.vibrance = 0.0
         self.straighten_angle = 0.0
 
-        # Photographic Preset parameters
+        # Photographic Preset parameters & slider baseline (prevents double-application when sliders reflect preset values)
         self.active_preset = "none"
         self.preset_intensity = 1.0
+        self._preset_slider_baseline: dict[str, float] = dict(NEUTRAL_SLIDER_VALUES)
 
         # Multi-level caches for instant (<15ms) preset switching & slider dragging
         self._cached_base_img_id = None
@@ -195,6 +207,7 @@ class ImageModel:
         self.straighten_angle = 0.0
         self.active_preset = "none"
         self.preset_intensity = 1.0
+        self._preset_slider_baseline = dict(NEUTRAL_SLIDER_VALUES)
 
     def load_image(self, filepath):
         try:
@@ -220,7 +233,8 @@ class ImageModel:
                 self._cached_base_alpha = None
                 self.is_raw = True
             else:
-                loaded = Image.open(filepath).convert("RGBA")
+                with Image.open(filepath) as raw_im:
+                    loaded = ImageOps.exif_transpose(raw_im).convert("RGBA")
                 w, h = loaded.size
                 self.source_resolution = (w, h)
                 if max(w, h) > MAX_WORKING_DIMENSION:
@@ -230,6 +244,7 @@ class ImageModel:
                 self.original_image = loaded
                 self.is_raw = False
 
+            self._source_proxy_image = self.original_image.copy()
             self._reset_parameters()
             self.preview_image = self.original_image
             self.shapes = []
@@ -247,14 +262,22 @@ class ImageModel:
             print(f"Error loading image: {e}")
             return False
 
-    def render_full_resolution(self) -> Image.Image | None:
+    def render_full_resolution(self, progress_callback=None) -> Image.Image | None:
         """
         Renders the current non-destructive edit stack (geometric ops + v3.0 16-bit float32
         RAW/reveal adjustments + ISO-aware preset + classic adjustments) at FULL native
         sensor/source resolution (e.g. 24MP 6000x4000 for Sony .ARW files).
+        Optionally invokes `progress_callback(percent: int, stage: str)`.
         """
         if not self.original_image:
             return None
+
+        def _report(pct: int, msg: str) -> None:
+            if progress_callback is not None:
+                try:
+                    progress_callback(int(pct), str(msg))
+                except Exception:
+                    pass
 
         can_replay_source = (
             bool(self.filepath and os.path.exists(self.filepath))
@@ -263,14 +286,18 @@ class ImageModel:
 
         if can_replay_source:
             if self.is_raw:
+                _report(8, "Decodificando RAW 16-bit a resolución nativa...")
                 rgb_f = load_raw_16bit(self.filepath, unclipped=True, half_size=False, iso=self.iso)
                 alpha_f = None
             else:
+                _report(10, "Cargando imagen a resolución nativa...")
                 with Image.open(self.filepath) as full_im:
-                    rgb_f, alpha_f = pil_to_float(full_im.convert("RGBA"))
+                    rgb_f, alpha_f = pil_to_float(ImageOps.exif_transpose(full_im).convert("RGBA"))
                 if alpha_f is not None and float(np.min(alpha_f)) >= 0.999:
                     alpha_f = None
 
+            if self._geo_ops:
+                _report(28, "Aplicando rotaciones, recortes y geometría...")
             # Replay exact geometric & base-cleaning operations at full native resolution
             for op in self._geo_ops:
                 kind = op.get("op")
@@ -300,43 +327,57 @@ class ImageModel:
                         alpha_f = np.ascontiguousarray(alpha_f[y0:y1, x0:x1])
                 elif kind == "clean_ai":
                     rgb_f = strip_ai_watermarks_and_swirl(rgb_f)
+                elif kind == "ai_inpaint" and op.get("strokes"):
+                    _report(34, "Aplicando borrado contextual IA (resolución nativa)...")
+                    fh, fw = rgb_f.shape[:2]
+                    mask_full = rasterize_normalized_strokes(fw, fh, op["strokes"])
+                    if np.any(mask_full > 0):
+                        rgb_f, _ = inpaint_rgb_float(rgb_f, mask_full, auto_download=True)
         else:
+            _report(18, "Preparando lienzo para exportación...")
             rgb_f, alpha_f = self._ensure_base_float_cached()
             rgb_f = rgb_f.copy()
 
         # Apply non-destructive fine straightening (Lanczos4 + auto-inscribed crop) at full res
         if abs(self.straighten_angle) > 1e-3:
+            _report(38, f"Enderezando horizonte ({self.straighten_angle:+.1f}°)...")
             rgb_f = rotate_and_crop_float(rgb_f, angle_deg=self.straighten_angle)
             if alpha_f is not None:
                 alpha_f = rotate_and_crop_float(alpha_f, angle_deg=self.straighten_angle)
 
-        # Apply v3.0 pure float32 reveal pipeline
+        # Apply v3.0 pure float32 reveal pipeline (using deltas relative to preset baseline so preset values are never double-applied)
+        eff = self._effective_slider_deltas()
         if self._has_reveal_params():
+            _report(52, "Revelando curvas 16-bit, Denoise y Nitidez HD...")
             rgb_f = develop_base_image(
                 rgb_f,
-                ev=self.ev,
-                shadows=self.shadows,
-                highlights=self.highlights,
-                wb_temp=self.wb_temp,
-                wb_tint=self.wb_tint,
-                denoise=self.denoise,
-                sharpen=self.sharpen,
-                clarity=self.clarity,
-                dehaze=self.dehaze,
-                vibrance=self.vibrance,
+                ev=eff["ev"],
+                shadows=eff["shadows"],
+                highlights=eff["highlights"],
+                wb_temp=eff["wb_temp"],
+                wb_tint=eff["wb_tint"],
+                denoise=eff["denoise"],
+                sharpen=eff["sharpen"],
+                clarity=eff["clarity"],
+                dehaze=eff["dehaze"],
+                vibrance=eff["vibrance"],
                 iso=self.iso,
             )
 
         # Apply ISO-aware float32 photographic preset
         if self.active_preset != "none" and self.preset_intensity > 1e-4:
+            meta = get_preset_metadata(self.active_preset)
+            _report(72, f"Aplicando preset {meta['name']}...")
             rgb_f = apply_preset(rgb_f, self.active_preset, intensity=self.preset_intensity, iso=self.iso)
 
         # Apply classic adjustments in pure float32 (zero 8-bit banding)
-        if self.brightness != 1.0 or self.contrast != 1.0 or self.saturation != 1.0:
+        if abs(eff["brightness"] - 1.0) > 1e-4 or abs(eff["contrast"] - 1.0) > 1e-4 or abs(eff["saturation"] - 1.0) > 1e-4:
+            _report(82, "Ajustando tono y saturación final...")
             rgb_f = _apply_classic_adjustments_float(
-                rgb_f, self.brightness, self.contrast, self.saturation
+                rgb_f, eff["brightness"], eff["contrast"], eff["saturation"]
             )
 
+        _report(86, "Preparando imagen final...")
         out_pil = float_to_pil(rgb_f, alpha_f)
         del rgb_f, alpha_f
         gc.collect()
@@ -398,23 +439,45 @@ class ImageModel:
         painter.end()
         return ImageQt.fromqimage(canvas_img).convert("RGBA")
 
-    def save_image(self, filepath: str, full_resolution: bool = True, jpeg_quality: int = 96) -> bool:
+    def save_image(
+        self,
+        filepath: str,
+        full_resolution: bool = True,
+        jpeg_quality: int = 96,
+        progress_callback=None,
+    ) -> bool:
         """
         Exports the developed image at full native resolution (default) with studio-grade
         encoding (JPEG quality=96, 4:4:4 subsampling=0; lossless optimized PNG/TIFF).
+        Optionally invokes `progress_callback(percent: int, stage: str)`.
         """
         if not self.display_image:
             return False
+
+        def _report(pct: int, msg: str) -> None:
+            if progress_callback is not None:
+                try:
+                    progress_callback(int(pct), str(msg))
+                except Exception:
+                    pass
+
         try:
-            final_img = self.render_full_resolution() if full_resolution else self.display_image.copy()
+            _report(2, "Iniciando exportación...")
+            final_img = (
+                self.render_full_resolution(progress_callback=progress_callback)
+                if full_resolution
+                else self.display_image.copy()
+            )
             if final_img is None:
                 return False
 
             if self.shapes:
+                _report(89, "Renderizando anotaciones vectoriales...")
                 final_img = self._composite_shapes_on_pil(final_img)
 
             ext = os.path.splitext(filepath)[1].lower()
             if ext in (".jpg", ".jpeg"):
+                _report(93, f"Guardando JPG (Calidad {int(jpeg_quality)} · 4:4:4)...")
                 final_img.convert("RGB").save(
                     filepath,
                     format="JPEG",
@@ -423,15 +486,20 @@ class ImageModel:
                     optimize=True,
                 )
             elif ext == ".png":
+                _report(93, "Guardando PNG sin pérdida...")
                 final_img.save(filepath, format="PNG", optimize=True)
             elif ext in (".tif", ".tiff"):
+                _report(93, "Guardando TIFF sin pérdida...")
                 final_img.convert("RGB").save(filepath, format="TIFF", compression="tiff_deflate")
             elif ext == ".webp":
+                _report(93, "Guardando WebP...")
                 final_img.save(filepath, format="WEBP", quality=int(jpeg_quality))
             else:
+                _report(93, "Escribiendo archivo en disco...")
                 final_img.save(filepath)
 
             self.last_exported_size = final_img.size
+            _report(100, "Exportación completada")
             logger.info(
                 f"Exported image to {filepath} (size={final_img.size}, full_res={full_resolution}, ISO={self.iso})"
             )
@@ -473,6 +541,7 @@ class ImageModel:
             "straighten_angle": self.straighten_angle,
             "active_preset": self.active_preset,
             "preset_intensity": self.preset_intensity,
+            "preset_slider_baseline": dict(self._preset_slider_baseline),
             "shapes": shapes_copy,
             "description": description,
         }
@@ -585,6 +654,10 @@ class ImageModel:
         self.straighten_angle = state.get("straighten_angle", 0.0)
         self.active_preset = state.get("active_preset", "none")
         self.preset_intensity = state.get("preset_intensity", 1.0)
+        saved_base = state.get("preset_slider_baseline")
+        self._preset_slider_baseline = (
+            dict(saved_base) if isinstance(saved_base, dict) else dict(NEUTRAL_SLIDER_VALUES)
+        )
 
         self.shapes = [s.copy() for s in state.get("shapes", [])]
 
@@ -712,15 +785,74 @@ class ImageModel:
         self.push_state(f"Auto-Enderezar ({angle:+.1f}°)")
         return float(angle)
 
-    def set_preset(self, preset_id: str, intensity: float = 1.0, push_history: bool = True):
-        """Applies a photographic preset non-destructively using cached base & preset layers."""
+    def set_preset(
+        self,
+        preset_id: str,
+        intensity: float = 1.0,
+        push_history: bool = True,
+        sync_sliders: bool = True,
+    ):
+        """
+        Applies a photographic preset non-destructively using cached base & preset layers.
+        When `sync_sliders=True` (default), sets all right-panel sliders to the preset's
+        exact parameter values while storing `_preset_slider_baseline` so the preset's
+        built-in values are never double-applied and the user can freely tweak from there.
+        """
         canonical = resolve_preset_id(preset_id)
         self.active_preset = canonical
         self.preset_intensity = float(np.clip(intensity, 0.0, 1.0))
+
+        if sync_sliders:
+            preset_vals = get_preset_slider_values(canonical, intensity=self.preset_intensity)
+            self._preset_slider_baseline = dict(preset_vals)
+            self.ev = preset_vals["ev"]
+            self.shadows = preset_vals["shadows"]
+            self.highlights = preset_vals["highlights"]
+            self.wb_temp = preset_vals["wb_temp"]
+            self.wb_tint = preset_vals["wb_tint"]
+            self.denoise = preset_vals["denoise"]
+            self.sharpen = preset_vals["sharpen"]
+            self.clarity = preset_vals["clarity"]
+            self.dehaze = preset_vals["dehaze"]
+            self.vibrance = preset_vals["vibrance"]
+            self.brightness = preset_vals["brightness"]
+            self.contrast = preset_vals["contrast"]
+            self.saturation = preset_vals["saturation"]
+
         self._update_display_image()
         if push_history and self.original_image:
             meta = get_preset_metadata(canonical)
             self.push_state(f"Preset: {meta['name']}")
+
+    def _effective_slider_deltas(self) -> dict[str, float]:
+        """
+        Computes effective user adjustments relative to `_preset_slider_baseline` so loading a
+        preset populates all right-panel sliders without double-applying the preset's built-in tone/color.
+        """
+        base = self._preset_slider_baseline or NEUTRAL_SLIDER_VALUES
+
+        def _rel_mul(cur: float, b: float) -> float:
+            if abs(cur - b) <= 1e-4:
+                return 1.0
+            if b > 1e-4:
+                return float(np.clip(cur / b, 0.0, 3.0))
+            return float(np.clip(1.0 + cur, 0.0, 3.0))
+
+        return {
+            "ev": float(self.ev - base.get("ev", 0.0)),
+            "shadows": float(self.shadows - base.get("shadows", 0.0)),
+            "highlights": float(self.highlights - base.get("highlights", 0.0)),
+            "wb_temp": float(self.wb_temp - base.get("wb_temp", 0.0)),
+            "wb_tint": float(self.wb_tint - base.get("wb_tint", 0.0)),
+            "denoise": max(0.0, float(self.denoise - base.get("denoise", 0.0))),
+            "sharpen": max(0.0, float(self.sharpen - base.get("sharpen", 0.0))),
+            "clarity": float(self.clarity - base.get("clarity", 0.0)),
+            "dehaze": float(self.dehaze - base.get("dehaze", 0.0)),
+            "vibrance": float(self.vibrance - base.get("vibrance", 0.0)),
+            "brightness": _rel_mul(self.brightness, base.get("brightness", 1.0)),
+            "contrast": _rel_mul(self.contrast, base.get("contrast", 1.0)),
+            "saturation": _rel_mul(self.saturation, base.get("saturation", 1.0)),
+        }
 
     def commit_adjustments(self, description="Adjustments"):
         """Commits current slider/preset adjustments to history if modified."""
@@ -732,17 +864,18 @@ class ImageModel:
         self.push_state("Reset Adjustments")
 
     def _has_reveal_params(self) -> bool:
+        eff = self._effective_slider_deltas()
         return (
-            abs(self.ev) > 1e-4
-            or abs(self.shadows) > 1e-4
-            or abs(self.highlights) > 1e-4
-            or abs(self.wb_temp) > 1e-4
-            or abs(self.wb_tint) > 1e-4
-            or self.denoise > 1e-3
-            or self.sharpen > 1e-3
-            or abs(self.clarity) > 1e-4
-            or abs(self.dehaze) > 1e-4
-            or abs(self.vibrance) > 1e-4
+            abs(eff["ev"]) > 1e-4
+            or abs(eff["shadows"]) > 1e-4
+            or abs(eff["highlights"]) > 1e-4
+            or abs(eff["wb_temp"]) > 1e-4
+            or abs(eff["wb_tint"]) > 1e-4
+            or eff["denoise"] > 1e-3
+            or eff["sharpen"] > 1e-3
+            or abs(eff["clarity"]) > 1e-4
+            or abs(eff["dehaze"]) > 1e-4
+            or abs(eff["vibrance"]) > 1e-4
         )
 
     def _has_reveal_or_preset(self) -> bool:
@@ -777,24 +910,25 @@ class ImageModel:
 
     def _get_developed_rgb(self) -> np.ndarray:
         """
-        Returns the developed float32 RGB array (after straighten + EV/Shadows/Highlights/WB/Denoise/Clarity/Dehaze/Vibrance/Sharpen),
-        reusing the cached array whenever reveal sliders haven't changed.
+        Returns the developed float32 RGB array (after straighten + effective EV/Shadows/Highlights/WB/Denoise/Clarity/Dehaze/Vibrance/Sharpen),
+        reusing the cached array whenever effective reveal deltas haven't changed.
         """
         base_rgb, _ = self._ensure_base_float_cached()
+        eff = self._effective_slider_deltas()
         dev_key = (
             self._cached_base_img_id,
             self.iso,
             round(self.straighten_angle, 2),
-            round(self.ev, 4),
-            round(self.shadows, 4),
-            round(self.highlights, 4),
-            round(self.wb_temp, 4),
-            round(self.wb_tint, 4),
-            round(self.denoise, 4),
-            round(self.sharpen, 4),
-            round(self.clarity, 4),
-            round(self.dehaze, 4),
-            round(self.vibrance, 4),
+            round(eff["ev"], 4),
+            round(eff["shadows"], 4),
+            round(eff["highlights"], 4),
+            round(eff["wb_temp"], 4),
+            round(eff["wb_tint"], 4),
+            round(eff["denoise"], 4),
+            round(eff["sharpen"], 4),
+            round(eff["clarity"], 4),
+            round(eff["dehaze"], 4),
+            round(eff["vibrance"], 4),
         )
         if self._cached_dev_key != dev_key or self._cached_dev_rgb is None:
             work = (
@@ -805,16 +939,16 @@ class ImageModel:
             if self._has_reveal_params():
                 self._cached_dev_rgb = develop_base_image(
                     work,
-                    ev=self.ev,
-                    shadows=self.shadows,
-                    highlights=self.highlights,
-                    wb_temp=self.wb_temp,
-                    wb_tint=self.wb_tint,
-                    denoise=self.denoise,
-                    sharpen=self.sharpen,
-                    clarity=self.clarity,
-                    dehaze=self.dehaze,
-                    vibrance=self.vibrance,
+                    ev=eff["ev"],
+                    shadows=eff["shadows"],
+                    highlights=eff["highlights"],
+                    wb_temp=eff["wb_temp"],
+                    wb_tint=eff["wb_tint"],
+                    denoise=eff["denoise"],
+                    sharpen=eff["sharpen"],
+                    clarity=eff["clarity"],
+                    dehaze=eff["dehaze"],
+                    vibrance=eff["vibrance"],
                     iso=self.iso,
                 )
             else:
@@ -862,21 +996,31 @@ class ImageModel:
                     )
             else:
                 out_rgb = dev_rgb
-            if self.brightness != 1.0 or self.contrast != 1.0 or self.saturation != 1.0:
+            eff = self._effective_slider_deltas()
+            if (
+                abs(eff["brightness"] - 1.0) > 1e-4
+                or abs(eff["contrast"] - 1.0) > 1e-4
+                or abs(eff["saturation"] - 1.0) > 1e-4
+            ):
                 out_rgb = _apply_classic_adjustments_float(
-                    out_rgb, self.brightness, self.contrast, self.saturation
+                    out_rgb, eff["brightness"], eff["contrast"], eff["saturation"]
                 )
             img = float_to_pil(out_rgb, alpha)
         else:
             img = self.original_image
-            if self.brightness != 1.0 or self.contrast != 1.0 or self.saturation != 1.0:
+            eff = self._effective_slider_deltas()
+            if (
+                abs(eff["brightness"] - 1.0) > 1e-4
+                or abs(eff["contrast"] - 1.0) > 1e-4
+                or abs(eff["saturation"] - 1.0) > 1e-4
+            ):
                 img = img.copy()
-                if self.brightness != 1.0:
-                    img = ImageEnhance.Brightness(img).enhance(self.brightness)
-                if self.contrast != 1.0:
-                    img = ImageEnhance.Contrast(img).enhance(self.contrast)
-                if self.saturation != 1.0:
-                    img = ImageEnhance.Color(img).enhance(self.saturation)
+                if abs(eff["brightness"] - 1.0) > 1e-4:
+                    img = ImageEnhance.Brightness(img).enhance(eff["brightness"])
+                if abs(eff["contrast"] - 1.0) > 1e-4:
+                    img = ImageEnhance.Contrast(img).enhance(eff["contrast"])
+                if abs(eff["saturation"] - 1.0) > 1e-4:
+                    img = ImageEnhance.Color(img).enhance(eff["saturation"])
 
         self.display_image = img
 
@@ -909,6 +1053,7 @@ class ImageModel:
             iso=self.iso,
             with_preset=apply_recommended_preset,
         )
+        self._preset_slider_baseline = dict(NEUTRAL_SLIDER_VALUES)
         self.ev = params["ev"]
         self.shadows = params["shadows"]
         self.highlights = params["highlights"]
@@ -993,6 +1138,69 @@ class ImageModel:
         self.push_state("Limpiar Marca IA")
         return True
 
+    def compute_ai_inpaint_preview(
+        self,
+        strokes: list[dict],
+        auto_download: bool = True,
+        progress_callback=None,
+    ) -> tuple[Image.Image | None, str]:
+        """
+        Thread-safe computation of local context-aware AI object removal (LaMa ONNX)
+        on a snapshot of the current base image. Does not mutate model state directly;
+        call `commit_ai_inpaint_result()` on the GUI thread to apply & record history.
+        """
+        if not self.original_image or not strokes:
+            return None, "noop"
+        rgb_f, alpha = self._ensure_base_float_cached()
+        rgb_copy = rgb_f.copy()
+        alpha_copy = alpha.copy() if alpha is not None else None
+        h, w = rgb_copy.shape[:2]
+        mask_u8 = rasterize_normalized_strokes(w, h, strokes)
+        if not np.any(mask_u8 > 0):
+            return None, "noop"
+        inpainted_f, engine_used = inpaint_rgb_float(
+            rgb_copy,
+            mask_u8,
+            auto_download=auto_download,
+            progress_callback=progress_callback,
+        )
+        return float_to_pil(inpainted_f, alpha_copy), engine_used
+
+    def commit_ai_inpaint_result(
+        self,
+        inpainted_pil: Image.Image,
+        strokes: list[dict],
+        engine_used: str = "lama_onnx",
+    ) -> bool:
+        """Applies a computed AI inpaint image to the model, records `_geo_ops`, and pushes history."""
+        if inpainted_pil is None or not strokes:
+            return False
+        self.original_image = inpainted_pil.convert("RGBA")
+        self._geo_ops.append({"op": "ai_inpaint", "strokes": [dict(s) for s in strokes]})
+        self.preview_image = self.original_image
+        self._invalidate_caches()
+        self._update_display_image()
+        tag = "LaMa IA" if engine_used == "lama_onnx" else "Contextual"
+        self.push_state(f"Borrar IA ({tag})")
+        return True
+
+    def ai_inpaint_strokes(
+        self,
+        strokes: list[dict],
+        auto_download: bool = True,
+        progress_callback=None,
+    ) -> tuple[bool, str]:
+        """Synchronous convenience wrapper computing & committing local AI object removal."""
+        inpainted_pil, engine_used = self.compute_ai_inpaint_preview(
+            strokes,
+            auto_download=auto_download,
+            progress_callback=progress_callback,
+        )
+        if inpainted_pil is None:
+            return False, engine_used
+        ok = self.commit_ai_inpaint_result(inpainted_pil, strokes, engine_used=engine_used)
+        return ok, engine_used
+
     def get_qt_image(self):
         """Converts PIL image to QImage for display."""
         if self.display_image:
@@ -1008,3 +1216,154 @@ class ImageModel:
             self._invalidate_caches()
             self._update_display_image()
             self.push_state(description)
+
+    def has_edits(self) -> bool:
+        """Returns True if any develop parameter, preset, geometry op, or vector shape differs from default."""
+        if not self.original_image:
+            return False
+        if (
+            self._has_reveal_or_preset()
+            or abs(self.brightness - 1.0) > 1e-4
+            or abs(self.contrast - 1.0) > 1e-4
+            or abs(self.saturation - 1.0) > 1e-4
+            or bool(self._geo_ops)
+            or bool(self.shapes)
+        ):
+            return True
+        return False
+
+    def export_edit_recipe(self, include_geometry: bool = True) -> dict:
+        """
+        Exports a lightweight (~1 KB) non-destructive recipe capturing all develop sliders,
+        preset selection/intensity, and optionally geometric operations & vector shapes.
+        Used by the Folder Browser to remember edits across hundreds of photos with minimal RAM
+        and to copy/paste develop settings between images.
+        """
+        recipe = {
+            "ev": float(self.ev),
+            "shadows": float(self.shadows),
+            "highlights": float(self.highlights),
+            "wb_temp": float(self.wb_temp),
+            "wb_tint": float(self.wb_tint),
+            "denoise": float(self.denoise),
+            "sharpen": float(self.sharpen),
+            "clarity": float(self.clarity),
+            "dehaze": float(self.dehaze),
+            "vibrance": float(self.vibrance),
+            "straighten_angle": float(self.straighten_angle),
+            "brightness": float(self.brightness),
+            "contrast": float(self.contrast),
+            "saturation": float(self.saturation),
+            "active_preset": str(self.active_preset or "none"),
+            "preset_intensity": float(self.preset_intensity),
+            "preset_slider_baseline": dict(self._preset_slider_baseline),
+        }
+        if include_geometry:
+            recipe["geo_ops"] = [
+                dict(op) for op in self._geo_ops if op.get("op") != "replace_image"
+            ]
+            recipe["shapes"] = [s.copy() for s in self.shapes]
+        return recipe
+
+    def apply_edit_recipe(
+        self,
+        recipe: dict,
+        include_geometry: bool = True,
+        push_history: bool = True,
+        description: str = "Aplicar Receta",
+        reset_base: bool = False,
+    ) -> bool:
+        """
+        Applies a lightweight edit recipe onto the currently loaded image, replaying
+        recorded geometric operations when `include_geometry=True` and updating caches cleanly.
+        When `reset_base=True`, restores the untouched loaded working proxy and resets all
+        parameters & geometry first so switching between versions with different crops/rotations
+        is exact and lossless without re-decoding the RAW file.
+        """
+        if not self.original_image or not isinstance(recipe, dict):
+            return False
+
+        if reset_base:
+            if self._source_proxy_image is not None:
+                self.original_image = self._source_proxy_image.copy()
+            self._geo_ops = []
+            self._reset_parameters()
+            self.shapes = []
+            self.preview_image = self.original_image
+            self._invalidate_caches()
+
+        if include_geometry:
+            geo_ops = recipe.get("geo_ops") or []
+            for op in geo_ops:
+                kind = op.get("op")
+                if kind == "rotate":
+                    ang = float(op.get("angle", 0.0))
+                    self.original_image = _rotate_pil_hq(self.original_image, ang)
+                    self._geo_ops.append({"op": "rotate", "angle": ang})
+                elif kind == "flip":
+                    horiz = bool(op.get("horizontal", True))
+                    method = Image.Transpose.FLIP_LEFT_RIGHT if horiz else Image.Transpose.FLIP_TOP_BOTTOM
+                    self.original_image = self.original_image.transpose(method)
+                    self._geo_ops.append({"op": "flip", "horizontal": horiz})
+                elif kind == "crop" and op.get("box_norm"):
+                    x0n, y0n, x1n, y1n = op["box_norm"]
+                    img_w, img_h = self.original_image.size
+                    px1 = max(0, min(img_w - 1, int(round(float(x0n) * img_w))))
+                    py1 = max(0, min(img_h - 1, int(round(float(y0n) * img_h))))
+                    px2 = max(px1 + 1, min(img_w, int(round(float(x1n) * img_w))))
+                    py2 = max(py1 + 1, min(img_h, int(round(float(y1n) * img_h))))
+                    if px2 - px1 >= 16 and py2 - py1 >= 16:
+                        self.original_image = self.original_image.crop((px1, py1, px2, py2))
+                        self._geo_ops.append({"op": "crop", "box_norm": (float(x0n), float(y0n), float(x1n), float(y1n))})
+                elif kind == "clean_ai":
+                    self._invalidate_caches()
+                    rgb_f, alpha = self._ensure_base_float_cached()
+                    cleaned_f = strip_ai_watermarks_and_swirl(rgb_f)
+                    self.original_image = float_to_pil(cleaned_f, alpha)
+                    self._geo_ops.append({"op": "clean_ai"})
+                elif kind == "ai_inpaint" and op.get("strokes"):
+                    self._invalidate_caches()
+                    rgb_f, alpha = self._ensure_base_float_cached()
+                    ph, pw = rgb_f.shape[:2]
+                    mask_p = rasterize_normalized_strokes(pw, ph, op["strokes"])
+                    if np.any(mask_p > 0):
+                        inpainted_f, _ = inpaint_rgb_float(rgb_f, mask_p, auto_download=True)
+                        self.original_image = float_to_pil(inpainted_f, alpha)
+                        self._geo_ops.append({"op": "ai_inpaint", "strokes": [dict(s) for s in op["strokes"]]})
+            if geo_ops:
+                self.preview_image = self.original_image
+                self._invalidate_caches()
+
+            if "shapes" in recipe and isinstance(recipe["shapes"], list):
+                self.shapes = [s.copy() for s in recipe["shapes"]]
+
+        self.ev = float(np.clip(float(recipe.get("ev", self.ev)), -1.5, 1.5))
+        self.shadows = float(np.clip(float(recipe.get("shadows", self.shadows)), -1.0, 1.0))
+        self.highlights = float(np.clip(float(recipe.get("highlights", self.highlights)), -1.0, 1.0))
+        self.wb_temp = float(np.clip(float(recipe.get("wb_temp", self.wb_temp)), -1.0, 1.0))
+        self.wb_tint = float(np.clip(float(recipe.get("wb_tint", self.wb_tint)), -1.0, 1.0))
+        self.denoise = float(np.clip(float(recipe.get("denoise", self.denoise)), 0.0, 1.0))
+        self.sharpen = float(np.clip(float(recipe.get("sharpen", self.sharpen)), 0.0, 1.0))
+        self.clarity = float(np.clip(float(recipe.get("clarity", self.clarity)), 0.0, 1.0))
+        self.dehaze = float(np.clip(float(recipe.get("dehaze", self.dehaze)), 0.0, 1.0))
+        self.vibrance = float(np.clip(float(recipe.get("vibrance", self.vibrance)), -0.5, 1.0))
+        self.straighten_angle = float(
+            np.clip(float(recipe.get("straighten_angle", self.straighten_angle)), -15.0, 15.0)
+        )
+        self.brightness = float(np.clip(float(recipe.get("brightness", self.brightness)), 0.2, 2.0))
+        self.contrast = float(np.clip(float(recipe.get("contrast", self.contrast)), 0.2, 2.0))
+        self.saturation = float(np.clip(float(recipe.get("saturation", self.saturation)), 0.0, 2.0))
+        self.active_preset = resolve_preset_id(str(recipe.get("active_preset", self.active_preset) or "none"))
+        self.preset_intensity = float(np.clip(float(recipe.get("preset_intensity", self.preset_intensity)), 0.0, 1.0))
+        saved_base = recipe.get("preset_slider_baseline")
+        if isinstance(saved_base, dict):
+            self._preset_slider_baseline = {
+                k: float(saved_base.get(k, NEUTRAL_SLIDER_VALUES[k])) for k in NEUTRAL_SLIDER_VALUES
+            }
+        elif reset_base:
+            self._preset_slider_baseline = dict(NEUTRAL_SLIDER_VALUES)
+
+        self._update_display_image()
+        if push_history:
+            self.push_state(description)
+        return True

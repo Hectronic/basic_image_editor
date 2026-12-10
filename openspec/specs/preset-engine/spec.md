@@ -11,7 +11,7 @@ The system SHALL expose all 10 curated v3.0 studio presets (`electric_chroma_hd`
 
 #### Scenario: Apply Preset and Adjust Intensity in GUI
 - **WHEN** the user selects any of the 10 curated studio presets (e.g. `electric_chroma_hd`, `clasica_documental_reportaje`, `natgeo_wildlife_hd`, or `bbc_earth_golden_canopy`) in `PresetGalleryDock` and moves the intensity slider to `75%`
-- **THEN** the system blends the developed base image with the cached studio-graded float32 image at `0.75` weight and records the state in Undo/Redo history
+- **THEN** the system blends the developed base image with the cached studio-graded float32 image at `0.75` weight, immediately positions all right-panel develop and classic sliders (`ev`, `shadows`, `highlights`, `wb_temp`, `denoise`, `sharpen`, `clarity`, `dehaze`, `vibrance`, `contrast`, `saturation`) to the preset's scaled values via `get_preset_slider_values()` without double-applying them (using `_preset_slider_baseline`), allows bidirectional fine-tuning from those positions, and records the state in Undo/Redo history
 
 ### Requirement: Dynamic Custom Preset Creation and Persistence
 The system SHALL allow registering, modifying, and persisting custom presets (`register_custom_preset`) composed of a base preset and parametric/classic adjustments (including `clarity`, `dehaze`, `vibrance`) in `~/.image_editor_custom_presets.json`, updating the Preset Gallery immediately.

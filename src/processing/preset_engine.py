@@ -304,6 +304,103 @@ def get_studio_preset_params(preset_id: str) -> dict | None:
     return _STUDIO_CATALOG_PARAMS.get(cat_key)
 
 
+NEUTRAL_SLIDER_VALUES: dict[str, float] = {
+    "ev": 0.0,
+    "shadows": 0.0,
+    "highlights": 0.0,
+    "wb_temp": 0.0,
+    "wb_tint": 0.0,
+    "denoise": 0.0,
+    "sharpen": 0.0,
+    "clarity": 0.0,
+    "dehaze": 0.0,
+    "vibrance": 0.0,
+    "brightness": 1.0,
+    "contrast": 1.0,
+    "saturation": 1.0,
+}
+
+_SLIDER_CLAMPS: dict[str, tuple[float, float]] = {
+    "ev": (-1.5, 1.5),
+    "shadows": (-1.0, 1.0),
+    "highlights": (-1.0, 1.0),
+    "wb_temp": (-1.0, 1.0),
+    "wb_tint": (-1.0, 1.0),
+    "denoise": (0.0, 1.0),
+    "sharpen": (0.0, 1.0),
+    "clarity": (0.0, 1.0),
+    "dehaze": (0.0, 1.0),
+    "vibrance": (-0.5, 1.0),
+    "brightness": (0.2, 2.0),
+    "contrast": (0.2, 2.0),
+    "saturation": (0.0, 2.0),
+}
+
+
+def get_preset_slider_values(preset_id: str, intensity: float = 1.0) -> dict[str, float]:
+    """
+    Returns the right-panel slider values corresponding to `preset_id` scaled by `intensity`
+    (interpolated linearly from neutral defaults at intensity=0.0 to the preset's studio
+    parameters at intensity=1.0). Supports built-in catalog presets, custom presets, and 'none'.
+    """
+    w = float(np.clip(intensity, 0.0, 1.0))
+    canonical = resolve_preset_id(preset_id)
+    if canonical == "none" or w <= 1e-4:
+        return dict(NEUTRAL_SLIDER_VALUES)
+
+    full = dict(NEUTRAL_SLIDER_VALUES)
+    studio_params = get_studio_preset_params(canonical)
+    if studio_params is not None:
+        wb = studio_params.get("wb_shift", [1.0, 1.0])
+        if len(wb) >= 2:
+            full["wb_temp"] = (float(wb[0]) - float(wb[1])) / 0.36
+
+        dn = studio_params.get("denoise", {})
+        if isinstance(dn, dict):
+            luma_dn = float(dn.get("luma_strength", 0.0))
+            chroma_dn = float(dn.get("chroma_strength", 0.0))
+            full["denoise"] = luma_dn / 50.0 if luma_dn > 0 else chroma_dn / 60.0
+
+        full["clarity"] = float(studio_params.get("clarity", 0.0))
+        full["dehaze"] = float(studio_params.get("dehaze", 0.0))
+
+        tn = studio_params.get("tone", {})
+        if isinstance(tn, dict):
+            full["ev"] = float(tn.get("ev", 0.0))
+            full["shadows"] = float(tn.get("shadows", 0.0))
+            # Editor slider uses positive highlights for highlight recovery; catalog uses negative
+            full["highlights"] = -float(tn.get("highlights", 0.0))
+            full["contrast"] = 1.0 + float(tn.get("contrast", 0.0))
+
+        bw_cfg = studio_params.get("bw_conversion", {})
+        cg = studio_params.get("color_grading", {})
+        if isinstance(bw_cfg, dict) and bw_cfg.get("enabled", False):
+            full["vibrance"] = 0.0
+            full["saturation"] = 0.0
+        elif isinstance(cg, dict):
+            full["vibrance"] = float(cg.get("vibrance", 0.0))
+            full["saturation"] = 1.0 + float(cg.get("saturation", 0.0))
+
+        sh = studio_params.get("sharpen_hd", {})
+        if isinstance(sh, dict):
+            full["sharpen"] = float(sh.get("fine_amount", 0.0))
+    elif canonical in _CUSTOM_RECIPES:
+        recipe = _CUSTOM_RECIPES[canonical]
+        base_id = resolve_preset_id(recipe.get("base_preset", "none"))
+        base_vals = get_preset_slider_values(base_id, intensity=1.0) if base_id != canonical else dict(NEUTRAL_SLIDER_VALUES)
+        for k in ("ev", "shadows", "highlights", "wb_temp", "wb_tint", "denoise", "sharpen", "clarity", "dehaze", "vibrance"):
+            full[k] = base_vals[k] + float(recipe.get(k, 0.0))
+        for k in ("brightness", "contrast", "saturation"):
+            full[k] = base_vals[k] * float(recipe.get(k, 1.0))
+
+    blended: dict[str, float] = {}
+    for k, neutral in NEUTRAL_SLIDER_VALUES.items():
+        lo, hi = _SLIDER_CLAMPS[k]
+        val = neutral + (full[k] - neutral) * w
+        blended[k] = round(float(np.clip(val, lo, hi)), 2)
+    return blended
+
+
 def apply_studio_preset_params(
     img_float: np.ndarray,
     params: dict,
