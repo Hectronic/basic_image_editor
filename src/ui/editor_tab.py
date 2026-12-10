@@ -40,6 +40,7 @@ class EditorTab(QWidget):
 
     def load_image(self, filepath):
         if self.model.load_image(filepath):
+            self.canvas.source_resolution = self.model.source_resolution
             self.update_canvas()
             self.canvas.set_shapes_ref(self.model.shapes)
             self.canvas.shape_added = self.on_shape_added
@@ -48,11 +49,15 @@ class EditorTab(QWidget):
         logger.error(f"Failed to load image in EditorTab: {filepath}")
         return False
 
-    def save_image(self, filepath):
-        return self.model.save_image(filepath)
+    def save_image(self, filepath, progress_callback=None):
+        return self.model.save_image(filepath, progress_callback=progress_callback)
 
     def update_canvas(self):
         qt_img = self.model.get_qt_image()
+        if not self.model._geo_ops:
+            self.canvas.source_resolution = self.model.source_resolution
+        elif self.model.original_image:
+            self.canvas.source_resolution = self.model.original_image.size
         self.canvas.set_image(qt_img)
 
     def perform_crop(self, rect, scale, offset_x, offset_y):
@@ -123,8 +128,19 @@ class EditorTab(QWidget):
         self.history_updated.emit()
         return angle
 
-    def apply_preset(self, preset_id: str, intensity: float = 1.0, push_history: bool = True):
-        self.model.set_preset(preset_id, intensity=intensity, push_history=push_history)
+    def apply_preset(
+        self,
+        preset_id: str,
+        intensity: float = 1.0,
+        push_history: bool = True,
+        sync_sliders: bool = True,
+    ):
+        self.model.set_preset(
+            preset_id,
+            intensity=intensity,
+            push_history=push_history,
+            sync_sliders=sync_sliders,
+        )
         self.update_canvas()
         if push_history:
             self.history_updated.emit()
@@ -164,10 +180,38 @@ class EditorTab(QWidget):
             return True
         return False
 
+    def commit_ai_inpaint(self, inpainted_pil, strokes: list[dict], engine_used: str = "lama_onnx") -> bool:
+        if self.model.commit_ai_inpaint_result(inpainted_pil, strokes, engine_used=engine_used):
+            self.canvas.clear_ai_erase_mask()
+            self.update_canvas()
+            self.history_updated.emit()
+            return True
+        return False
+
     def reset_adjustments(self):
         self.model.reset_adjustments()
         self.update_canvas()
         self.history_updated.emit()
+
+    def apply_edit_recipe(
+        self,
+        recipe: dict,
+        include_geometry: bool = True,
+        description: str = "Aplicar Receta",
+        reset_base: bool = False,
+    ) -> bool:
+        if self.model.apply_edit_recipe(
+            recipe,
+            include_geometry=include_geometry,
+            push_history=True,
+            description=description,
+            reset_base=reset_base,
+        ):
+            self.update_canvas()
+            self.canvas.set_shapes_ref(self.model.shapes)
+            self.history_updated.emit()
+            return True
+        return False
 
     def undo(self):
         res = self.model.undo()

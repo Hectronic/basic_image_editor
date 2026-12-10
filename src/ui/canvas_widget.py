@@ -9,7 +9,7 @@ the Free Software Foundation, either version 3 of the License, or
 """
 
 from PyQt6.QtWidgets import QWidget, QSizePolicy, QInputDialog
-from PyQt6.QtGui import QPainter, QPen, QColor, QCursor, QFont
+from PyQt6.QtGui import QPainter, QPen, QColor, QCursor, QFont, QImage, QPolygonF
 from PyQt6.QtCore import Qt, QRect, QPoint, QRectF, QPointF, QSize, QSizeF
 
 from src.model.shapes import LineShape, RectShape, EllipseShape, ArrowShape, TextShape, PenShape
@@ -28,7 +28,7 @@ class CanvasWidget(QWidget):
         self.zoom_factor = 1.0
         self.pan_offset = QPoint(0, 0)
         
-        # Modes: 'NONE', 'CROP', 'SELECT_SHAPE', 'DRAW_LINE', 'DRAW_RECT', 'DRAW_ELLIPSE', 'DRAW_ARROW', 'DRAW_TEXT'
+        # Modes: 'NONE', 'CROP', 'AI_ERASE', 'SELECT_SHAPE', 'DRAW_LINE', 'DRAW_RECT', 'DRAW_ELLIPSE', 'DRAW_ARROW', 'DRAW_TEXT'
         self.mode = 'NONE'
         
         # Tools Properties
@@ -39,6 +39,24 @@ class CanvasWidget(QWidget):
         self.selected_shape = None
         
         self.selection_rect = QRect() # For Crop
+        self.crop_norm_rect: QRectF | None = None  # Normalized [0..1] crop frame for resize/zoom stability
+        self.crop_aspect_ratio: float | None = None  # Locked W/H aspect ratio or None for free crop
+        self.crop_aspect_label: str = "Libre"
+        self.source_resolution: tuple[int, int] | None = None
+
+        # Configurable Composition Guides (shared across Crop & Straighten)
+        # Modes: 'thirds' | 'grid' | 'golden' | 'diagonals' | 'none'
+        self.guide_mode: str = "thirds"
+        self.show_center_lines: bool = True
+        self.straighten_guide_active: bool = False
+
+        # AI Context-Aware Erase Mask State (resolution-independent normalized coordinates)
+        self.ai_erase_tool = "brush"  # "brush" | "rect"
+        self.ai_erase_brush_radius = 28  # image pixels on working proxy
+        self.ai_erase_strokes: list[dict] = []
+        self._ai_erase_active_stroke: dict | None = None
+        self._ai_erase_rect_start_img: QPointF | None = None
+        self._hover_pos: QPoint | None = None
         
         # Interaction State
         self.is_creating = False 
@@ -54,10 +72,16 @@ class CanvasWidget(QWidget):
         self.img_draw_rect = QRect()
         self.scale_factor = 1.0
 
-        # Signals
+        # Signals / Callbacks
         self.crop_completed = None 
+        self.crop_cancelled = None
+        self.crop_applied = None
         self.shape_added = None # callback(shape)
         self.shape_updated = None # callback(shape)
+        self.ai_erase_requested = None      # callback(strokes: list[dict])
+        self.ai_erase_mask_changed = None   # callback(stroke_count: int)
+        self.ai_erase_brush_changed = None  # callback(radius_px: int)
+        self.ai_erase_cancelled = None      # callback()
         
         self.handle_size = 10
 
@@ -71,7 +95,9 @@ class CanvasWidget(QWidget):
 
     def set_image(self, qt_image):
         self.qt_image = qt_image
-        self.selection_rect = QRect()
+        if self.mode != 'CROP':
+            self.selection_rect = QRect()
+            self.crop_norm_rect = None
         self.update()
 
     def set_shapes_ref(self, shapes_list):
@@ -93,20 +119,210 @@ class CanvasWidget(QWidget):
         self.update()
 
     def set_mode(self, mode):
+        prev_mode = self.mode
         self.mode = mode
-        self.selection_rect = QRect() 
+        if mode != 'CROP':
+            self.selection_rect = QRect()
+            self.crop_norm_rect = None
         self.is_creating = False
         self.is_moving = False
         self.is_resizing = False
         self.selected_shape = None
+        self._ai_erase_active_stroke = None
+        self._ai_erase_rect_start_img = None
+        if prev_mode == 'AI_ERASE' and mode != 'AI_ERASE':
+            self.clear_ai_erase_mask()
+        if mode == 'CROP' and self.crop_norm_rect is None and self.qt_image and not self.qt_image.isNull():
+            if self.crop_aspect_ratio is not None:
+                self.set_crop_aspect_ratio(self.crop_aspect_ratio, self.crop_aspect_label)
+            else:
+                self.set_crop_norm_rect(QRectF(0.05, 0.05, 0.90, 0.90))
         self.update()
         
         if mode == 'CROP':
             self.setCursor(Qt.CursorShape.CrossCursor)
+        elif mode == 'AI_ERASE':
+            self.setCursor(
+                Qt.CursorShape.CrossCursor
+                if self.ai_erase_tool == "rect"
+                else Qt.CursorShape.BlankCursor
+            )
         elif mode.startswith('DRAW_'):
             self.setCursor(Qt.CursorShape.CrossCursor)
         else:
             self.setCursor(Qt.CursorShape.ArrowCursor)
+
+    # --- Configurable Composition Guides & Aspect-Locked Crop API ---
+    def set_guide_mode(self, mode: str):
+        if mode in ("thirds", "grid", "golden", "diagonals", "none"):
+            self.guide_mode = mode
+            self.update()
+
+    def set_show_center_lines(self, show: bool):
+        self.show_center_lines = bool(show)
+        self.update()
+
+    def set_straighten_guide_active(self, active: bool):
+        self.straighten_guide_active = bool(active)
+        self.update()
+
+    def set_crop_norm_rect(self, norm_rect: QRectF | None):
+        if norm_rect is None:
+            self.crop_norm_rect = None
+            self.selection_rect = QRect()
+        else:
+            x0 = max(0.0, min(0.98, float(norm_rect.left())))
+            y0 = max(0.0, min(0.98, float(norm_rect.top())))
+            x1 = max(x0 + 0.02, min(1.0, float(norm_rect.right())))
+            y1 = max(y0 + 0.02, min(1.0, float(norm_rect.bottom())))
+            self.crop_norm_rect = QRectF(x0, y0, x1 - x0, y1 - y0)
+            self._sync_selection_rect_from_norm()
+        self.update()
+
+    def _sync_selection_rect_from_norm(self):
+        if self.crop_norm_rect is None or self.img_draw_rect.isEmpty():
+            return
+        ir = self.img_draw_rect
+        x = ir.left() + int(round(self.crop_norm_rect.left() * ir.width()))
+        y = ir.top() + int(round(self.crop_norm_rect.top() * ir.height()))
+        w = max(20, int(round(self.crop_norm_rect.width() * ir.width())))
+        h = max(20, int(round(self.crop_norm_rect.height() * ir.height())))
+        x = max(ir.left(), min(ir.right() - w + 1, x))
+        y = max(ir.top(), min(ir.bottom() - h + 1, y))
+        self.selection_rect = QRect(x, y, min(w, ir.width()), min(h, ir.height()))
+
+    def _sync_norm_from_selection_rect(self):
+        if self.selection_rect.isEmpty() or self.img_draw_rect.isEmpty():
+            return
+        ir = self.img_draw_rect
+        iw = max(1.0, float(ir.width()))
+        ih = max(1.0, float(ir.height()))
+        x0 = max(0.0, min(1.0, (self.selection_rect.left() - ir.left()) / iw))
+        y0 = max(0.0, min(1.0, (self.selection_rect.top() - ir.top()) / ih))
+        x1 = max(x0 + 0.01, min(1.0, (self.selection_rect.right() + 1 - ir.left()) / iw))
+        y1 = max(y0 + 0.01, min(1.0, (self.selection_rect.bottom() + 1 - ir.top()) / ih))
+        self.crop_norm_rect = QRectF(x0, y0, x1 - x0, y1 - y0)
+
+    def set_crop_aspect_ratio(
+        self,
+        ratio: float | None,
+        label: str = "Libre",
+        center_norm: tuple[float, float] | None = None,
+        box_norm: tuple[float, float, float, float] | None = None,
+    ):
+        """
+        Locks (or unlocks when `ratio=None`) the interactive crop frame to `ratio = W / H`
+        and automatically frames the largest fitting box around `center_norm` (or explicit `box_norm`)
+        so the user can freely drag/resize what stays inside vs outside before applying.
+        """
+        self.crop_aspect_ratio = float(ratio) if (ratio is not None and ratio > 0) else None
+        self.crop_aspect_label = str(label or "Libre")
+
+        if not self.qt_image or self.qt_image.isNull():
+            self.update()
+            return
+
+        if box_norm is not None and len(box_norm) == 4:
+            x0, y0, x1, y1 = [max(0.0, min(1.0, float(v))) for v in box_norm]
+            self.set_crop_norm_rect(QRectF(x0, y0, max(0.05, x1 - x0), max(0.05, y1 - y0)))
+            return
+
+        if self.crop_aspect_ratio is None:
+            if self.crop_norm_rect is None:
+                self.set_crop_norm_rect(QRectF(0.05, 0.05, 0.90, 0.90))
+            else:
+                self.update()
+            return
+
+        img_w = float(self.qt_image.width())
+        img_h = float(self.qt_image.height())
+        if img_w <= 0 or img_h <= 0:
+            return
+
+        # Compute largest box of exact aspect ratio fitting inside (img_w, img_h)
+        target_r = self.crop_aspect_ratio
+        if (img_w / img_h) >= target_r:
+            crop_h = img_h
+            crop_w = crop_h * target_r
+        else:
+            crop_w = img_w
+            crop_h = crop_w / target_r
+
+        wn = min(1.0, crop_w / img_w)
+        hn = min(1.0, crop_h / img_h)
+        cx, cy = center_norm if center_norm is not None else (0.5, 0.5)
+        x0 = max(0.0, min(1.0 - wn, float(cx) - wn * 0.5))
+        y0 = max(0.0, min(1.0 - hn, float(cy) - hn * 0.5))
+        self.set_crop_norm_rect(QRectF(x0, y0, wn, hn))
+
+    def apply_active_crop(self) -> bool:
+        """Applies the current interactive crop selection and invokes callbacks."""
+        if self.mode != "CROP" or not self.crop_completed:
+            return False
+        if self.selection_rect.isEmpty() and self.crop_norm_rect is not None and not self.img_draw_rect.isEmpty():
+            self._sync_selection_rect_from_norm()
+        if not self.selection_rect.isEmpty():
+            self.crop_completed(
+                self.selection_rect,
+                self.scale_factor,
+                self.img_draw_rect.x(),
+                self.img_draw_rect.y(),
+            )
+        elif self.crop_norm_rect is not None and self.qt_image and not self.qt_image.isNull():
+            # Fallback if applied programmatically before first paintEvent
+            iw, ih = self.qt_image.width(), self.qt_image.height()
+            nr = self.crop_norm_rect
+            rect_img = QRect(
+                int(round(nr.left() * iw)),
+                int(round(nr.top() * ih)),
+                max(1, int(round(nr.width() * iw))),
+                max(1, int(round(nr.height() * ih))),
+            )
+            self.crop_completed(rect_img, 1.0, 0, 0)
+        else:
+            return False
+
+        self.selection_rect = QRect()
+        self.crop_norm_rect = None
+        if self.crop_applied:
+            self.crop_applied()
+        self.update()
+        return True
+
+    def set_ai_erase_tool(self, tool: str):
+        self.ai_erase_tool = "rect" if tool == "rect" else "brush"
+        if self.mode == "AI_ERASE":
+            self.setCursor(
+                Qt.CursorShape.CrossCursor
+                if self.ai_erase_tool == "rect"
+                else Qt.CursorShape.BlankCursor
+            )
+        self.update()
+
+    def set_ai_erase_brush_radius(self, radius_px: int):
+        self.ai_erase_brush_radius = max(6, min(150, int(radius_px)))
+        self.update()
+
+    def clear_ai_erase_mask(self):
+        self.ai_erase_strokes.clear()
+        self._ai_erase_active_stroke = None
+        self._ai_erase_rect_start_img = None
+        if self.ai_erase_mask_changed:
+            self.ai_erase_mask_changed(0)
+        self.update()
+
+    def get_ai_erase_strokes(self) -> list[dict]:
+        return [dict(s) for s in self.ai_erase_strokes]
+
+    def _map_to_norm_image(self, pos: QPoint) -> tuple[float, float] | None:
+        if not self.qt_image or self.qt_image.isNull():
+            return None
+        img_pos = self.map_to_image(pos)
+        iw = max(1.0, float(self.qt_image.width()))
+        ih = max(1.0, float(self.qt_image.height()))
+        xn = max(0.0, min(1.0, img_pos.x() / iw))
+        yn = max(0.0, min(1.0, img_pos.y() / ih))
+        return (round(xn, 5), round(yn, 5))
 
     def set_tool_properties(self, color, width):
         self.current_color = color
@@ -236,6 +452,8 @@ class CanvasWidget(QWidget):
         offset_y = center_y - (display_h // 2) + self.pan_offset.y()
 
         self.img_draw_rect = QRect(offset_x, offset_y, display_w, display_h)
+        if self.mode == 'CROP' and self.crop_norm_rect is not None and not (self.is_creating or self.is_moving or self.is_resizing):
+            self._sync_selection_rect_from_norm()
 
         # Draw Image & subtle frame
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
@@ -252,9 +470,17 @@ class CanvasWidget(QWidget):
         if self.selected_shape and self.mode in ['SELECT_SHAPE', 'NONE', 'DRAW_TEXT']: # Allow editing text after creation
             self.draw_handles(painter, self.selected_shape)
 
-        # Draw Crop Selection
+        # Draw Straightening Composition Guides over full image when straightening is active
+        if self.straighten_guide_active and self.mode != 'CROP':
+            self.draw_composition_guides(painter, QRectF(self.img_draw_rect), emphasize_horizon=True)
+
+        # Draw Crop Selection (includes configurable thirds/center/grid guides inside crop frame)
         if self.mode == 'CROP':
             self.draw_crop_ui(painter)
+
+        # Draw AI Erase Mask & Live Brush Cursor
+        if self.mode == 'AI_ERASE' or self.ai_erase_strokes:
+            self.draw_ai_erase_ui(painter)
 
     def draw_shape(self, painter, shape):
         # Coordinates must be mapped from Image Space to Widget Space
@@ -331,10 +557,94 @@ class CanvasWidget(QWidget):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(r)
 
+    def draw_composition_guides(
+        self,
+        painter: QPainter,
+        rect: QRectF,
+        emphasize_horizon: bool = False,
+    ):
+        """
+        Draws configurable high-contrast studio composition guides (Rule of Thirds 3x3,
+        6x6 Level Grid, Golden Ratio Phi, Diagonals) and optional Center Crosshair lines.
+        Uses dual-stroke shadow+bright lines so guides remain legible on both dark & bright photos.
+        """
+        if rect.isEmpty() or rect.width() < 20 or rect.height() < 20:
+            return
+
+        x0, y0 = rect.left(), rect.top()
+        w, h = rect.width(), rect.height()
+        x1, y1 = rect.right(), rect.bottom()
+
+        def _dual_line(p1: QPointF, p2: QPointF, fg_color: QColor, fg_w: float = 1.0, dashed: bool = False):
+            style = Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine
+            painter.setPen(QPen(QColor(0, 0, 0, 125), fg_w + 1.5, style))
+            painter.drawLine(p1, p2)
+            painter.setPen(QPen(fg_color, fg_w, style))
+            painter.drawLine(p1, p2)
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        mode = self.guide_mode
+        fg_main = QColor(255, 255, 255, 185)
+        fg_subtle = QColor(255, 255, 255, 115)
+
+        if mode == "thirds":
+            fracs = (1.0 / 3.0, 2.0 / 3.0)
+            for f in fracs:
+                _dual_line(QPointF(x0 + w * f, y0), QPointF(x0 + w * f, y1), fg_main, 1.0)
+                _dual_line(QPointF(x0, y0 + h * f), QPointF(x1, y0 + h * f), fg_main, 1.0)
+            # Subtle power-point intersection dots
+            painter.setBrush(QColor(255, 255, 255, 210))
+            painter.setPen(QPen(QColor(0, 0, 0, 150), 1.0))
+            for fx in fracs:
+                for fy in fracs:
+                    painter.drawEllipse(QPointF(x0 + w * fx, y0 + h * fy), 3.0, 3.0)
+
+        elif mode == "grid":
+            # 6x6 leveling grid (highlights thirds at 2/6 and 4/6 slightly brighter)
+            for i in range(1, 6):
+                f = i / 6.0
+                col = fg_main if i in (2, 4) else fg_subtle
+                _dual_line(QPointF(x0 + w * f, y0), QPointF(x0 + w * f, y1), col, 0.9)
+                _dual_line(QPointF(x0, y0 + h * f), QPointF(x1, y0 + h * f), col, 0.9)
+
+        elif mode == "golden":
+            fracs = (0.381966, 0.618034)
+            fg_gold = QColor(242, 204, 96, 200)
+            for f in fracs:
+                _dual_line(QPointF(x0 + w * f, y0), QPointF(x0 + w * f, y1), fg_gold, 1.0)
+                _dual_line(QPointF(x0, y0 + h * f), QPointF(x1, y0 + h * f), fg_gold, 1.0)
+
+        elif mode == "diagonals":
+            _dual_line(QPointF(x0, y0), QPointF(x1, y1), fg_main, 1.0)
+            _dual_line(QPointF(x1, y0), QPointF(x0, y1), fg_main, 1.0)
+            for f in (1.0 / 3.0, 2.0 / 3.0):
+                _dual_line(QPointF(x0 + w * f, y0), QPointF(x0 + w * f, y1), fg_subtle, 0.8)
+                _dual_line(QPointF(x0, y0 + h * f), QPointF(x1, y0 + h * f), fg_subtle, 0.8)
+
+        # Center horizontal & vertical reference lines + crisp center crosshair (+)
+        if self.show_center_lines or emphasize_horizon:
+            cx = x0 + w * 0.5
+            cy = y0 + h * 0.5
+            center_col = QColor(88, 166, 255, 225) if emphasize_horizon else QColor(88, 166, 255, 195)
+            line_w = 1.3 if emphasize_horizon else 1.0
+            _dual_line(QPointF(x0, cy), QPointF(x1, cy), center_col, line_w, dashed=not emphasize_horizon)
+            _dual_line(QPointF(cx, y0), QPointF(cx, y1), center_col, line_w, dashed=True)
+            # Crisp center crosshair mark
+            arm = 9.0
+            _dual_line(QPointF(cx - arm, cy), QPointF(cx + arm, cy), QColor(255, 255, 255, 240), 1.6, dashed=False)
+            _dual_line(QPointF(cx, cy - arm), QPointF(cx, cy + arm), QColor(255, 255, 255, 240), 1.6, dashed=False)
+
+        painter.restore()
+
     def draw_crop_ui(self, painter):
-        if self.selection_rect.isEmpty(): return
+        if self.selection_rect.isEmpty():
+            return
         
-        painter.setBrush(QColor(0, 0, 0, 150))
+        # Dim outside region clearly so user sees exactly what stays inside vs cut outside
+        painter.setBrush(QColor(0, 0, 0, 165))
         painter.setPen(Qt.PenStyle.NoPen)
         r = self.selection_rect
         w, h = self.width(), self.height()
@@ -343,16 +653,129 @@ class CanvasWidget(QWidget):
         painter.drawRect(0, r.top(), r.left(), r.height())
         painter.drawRect(r.right() + 1, r.top(), w - r.right(), r.height())
 
-        pen = QPen(QColor("#0078d4"), 2, Qt.PenStyle.SolidLine)
+        # Configurable composition & center guides inside the active crop frame
+        self.draw_composition_guides(painter, QRectF(r), emphasize_horizon=False)
+
+        pen = QPen(QColor("#388bfd"), 2, Qt.PenStyle.SolidLine)
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(r)
+
+        # Live aspect & native resolution pill
+        if self.crop_norm_rect is not None and self.qt_image and not self.qt_image.isNull():
+            ref_w, ref_h = (
+                self.source_resolution
+                if self.source_resolution
+                else (self.qt_image.width(), self.qt_image.height())
+            )
+            out_w = max(1, int(round(self.crop_norm_rect.width() * ref_w)))
+            out_h = max(1, int(round(self.crop_norm_rect.height() * ref_h)))
+            badge_txt = f" {self.crop_aspect_label} · {out_w}×{out_h} px "
+            font = QFont()
+            font.setPointSize(9)
+            font.setBold(True)
+            painter.setFont(font)
+            fm = painter.fontMetrics()
+            bw = fm.horizontalAdvance(badge_txt) + 8
+            bh = fm.height() + 6
+            bx = r.left() + 6
+            by = r.top() + 6 if r.height() > bh + 18 else max(4, r.top() - bh - 4)
+            badge_rect = QRect(bx, by, bw, bh)
+            painter.setBrush(QColor(18, 22, 28, 210))
+            painter.setPen(QPen(QColor("#388bfd"), 1))
+            painter.drawRoundedRect(badge_rect, 4, 4)
+            painter.setPen(QColor("#f0f6fc"))
+            painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, badge_txt)
         
         painter.setBrush(QColor("#ffffff"))
-        painter.setPen(QColor("#0078d4"))
+        painter.setPen(QColor("#2f81f7"))
         handles = self.get_handles_for_rect(QRectF(r)) # Convert to Float for unified handle logic
         for rect in handles.values():
             painter.drawRect(rect)
+
+    def draw_ai_erase_ui(self, painter: QPainter):
+        """Renders uniform translucent coral-red AI erase mask overlay + live circular brush cursor."""
+        if not self.qt_image or self.qt_image.isNull() or self.img_draw_rect.isEmpty():
+            return
+
+        strokes = list(self.ai_erase_strokes)
+        if self._ai_erase_active_stroke is not None:
+            strokes.append(self._ai_erase_active_stroke)
+
+        if strokes:
+            dw = max(1, self.img_draw_rect.width())
+            dh = max(1, self.img_draw_rect.height())
+            min_draw = float(min(dw, dh))
+
+            overlay = QImage(dw, dh, QImage.Format.Format_ARGB32_Premultiplied)
+            overlay.fill(Qt.GlobalColor.transparent)
+            op = QPainter(overlay)
+            op.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            mask_color = QColor(255, 68, 92, 255)
+
+            for st in strokes:
+                kind = st.get("kind", "brush")
+                if kind == "rect" and st.get("box_norm"):
+                    x0n, y0n, x1n, y1n = st["box_norm"]
+                    rx0, rx1 = min(x0n, x1n) * dw, max(x0n, x1n) * dw
+                    ry0, ry1 = min(y0n, y1n) * dh, max(y0n, y1n) * dh
+                    op.setPen(Qt.PenStyle.NoPen)
+                    op.setBrush(mask_color)
+                    op.drawRect(QRectF(rx0, ry0, max(1.0, rx1 - rx0), max(1.0, ry1 - ry0)))
+                else:
+                    pts = st.get("points") or []
+                    if not pts:
+                        continue
+                    r_px = max(2.0, float(st.get("radius_norm", 0.02)) * min_draw)
+                    mapped = [QPointF(p[0] * dw, p[1] * dh) for p in pts]
+                    if len(mapped) == 1:
+                        op.setPen(Qt.PenStyle.NoPen)
+                        op.setBrush(mask_color)
+                        op.drawEllipse(mapped[0], r_px, r_px)
+                    else:
+                        pen = QPen(mask_color, r_px * 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+                        op.setPen(pen)
+                        op.setBrush(Qt.BrushStyle.NoBrush)
+                        op.drawPolyline(QPolygonF(mapped))
+            op.end()
+
+            painter.save()
+            painter.setOpacity(0.52)
+            painter.drawImage(self.img_draw_rect.topLeft(), overlay)
+            painter.restore()
+
+            # Crisp dashed outline around rectangular selections
+            painter.save()
+            dash_pen = QPen(QColor("#ff7b72"), 1.5, Qt.PenStyle.DashLine)
+            painter.setPen(dash_pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            for st in strokes:
+                if st.get("kind") == "rect" and st.get("box_norm"):
+                    x0n, y0n, x1n, y1n = st["box_norm"]
+                    ox, oy = self.img_draw_rect.x(), self.img_draw_rect.y()
+                    rx0, rx1 = ox + min(x0n, x1n) * dw, ox + max(x0n, x1n) * dw
+                    ry0, ry1 = oy + min(y0n, y1n) * dh, oy + max(y0n, y1n) * dh
+                    painter.drawRect(QRectF(rx0, ry0, max(1.0, rx1 - rx0), max(1.0, ry1 - ry0)))
+            painter.restore()
+
+        # Live circular brush cursor preview when hovering in AI_ERASE brush mode
+        if self.mode == "AI_ERASE" and self.ai_erase_tool == "brush" and self._hover_pos is not None:
+            r_vis = max(3.0, self.ai_erase_brush_radius * self.scale_factor)
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setBrush(QColor(255, 68, 92, 42))
+            painter.setPen(QPen(QColor(0, 0, 0, 180), 2.5))
+            painter.drawEllipse(QPointF(self._hover_pos), r_vis, r_vis)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(255, 255, 255, 235), 1.2))
+            painter.drawEllipse(QPointF(self._hover_pos), r_vis, r_vis)
+            painter.restore()
+
+    def leaveEvent(self, event):
+        self._hover_pos = None
+        if self.mode == "AI_ERASE":
+            self.update()
+        super().leaveEvent(event)
 
     # --- Mouse Events ---
 
@@ -389,6 +812,40 @@ class CanvasWidget(QWidget):
                  self.is_creating = True
                  self.start_point = pos
                  self.selection_rect = QRect()
+             self.update()
+             return
+
+        # 1B. AI ERASE MASK PAINTING MODE
+        if self.mode == 'AI_ERASE':
+             self._hover_pos = pos
+             if event.button() == Qt.MouseButton.RightButton:
+                 if self.ai_erase_strokes:
+                     self.ai_erase_strokes.pop()
+                     if self.ai_erase_mask_changed:
+                         self.ai_erase_mask_changed(len(self.ai_erase_strokes))
+                     self.update()
+                 return
+             if event.button() != Qt.MouseButton.LeftButton:
+                 return
+             norm_pt = self._map_to_norm_image(pos)
+             if norm_pt is None:
+                 return
+             self.is_creating = True
+             use_rect = self.ai_erase_tool == "rect" or bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+             if use_rect:
+                 self._ai_erase_rect_start_img = QPointF(norm_pt[0], norm_pt[1])
+                 self._ai_erase_active_stroke = {
+                     "kind": "rect",
+                     "box_norm": [norm_pt[0], norm_pt[1], norm_pt[0], norm_pt[1]],
+                 }
+             else:
+                 min_dim = max(1.0, float(min(self.qt_image.width(), self.qt_image.height())))
+                 r_norm = round(self.ai_erase_brush_radius / min_dim, 5)
+                 self._ai_erase_active_stroke = {
+                     "kind": "brush",
+                     "points": [[norm_pt[0], norm_pt[1]]],
+                     "radius_norm": r_norm,
+                 }
              self.update()
              return
 
@@ -450,6 +907,27 @@ class CanvasWidget(QWidget):
             self.update()
             return
 
+        # AI ERASE Logic
+        if self.mode == 'AI_ERASE':
+            self._hover_pos = pos
+            if self.is_creating and self._ai_erase_active_stroke is not None:
+                norm_pt = self._map_to_norm_image(pos)
+                if norm_pt is not None:
+                    if self._ai_erase_active_stroke.get("kind") == "rect" and self._ai_erase_rect_start_img is not None:
+                        sx, sy = self._ai_erase_rect_start_img.x(), self._ai_erase_rect_start_img.y()
+                        self._ai_erase_active_stroke["box_norm"] = [
+                            round(min(sx, norm_pt[0]), 5),
+                            round(min(sy, norm_pt[1]), 5),
+                            round(max(sx, norm_pt[0]), 5),
+                            round(max(sy, norm_pt[1]), 5),
+                        ]
+                    else:
+                        pts = self._ai_erase_active_stroke["points"]
+                        if not pts or (abs(pts[-1][0] - norm_pt[0]) + abs(pts[-1][1] - norm_pt[1])) > 0.002:
+                            pts.append([norm_pt[0], norm_pt[1]])
+            self.update()
+            return
+
         # CROP Logic
         if self.mode == 'CROP':
              if not (self.is_creating or self.is_moving or self.is_resizing):
@@ -471,32 +949,108 @@ class CanvasWidget(QWidget):
                          self.setCursor(Qt.CursorShape.CrossCursor)
 
              elif self.is_creating:
-                 rect = QRect(self.start_point, pos).normalized().intersected(self.img_draw_rect)
-                 self.selection_rect = rect
+                 ir = self.img_draw_rect
+                 px = max(ir.left(), min(ir.right(), pos.x()))
+                 py = max(ir.top(), min(ir.bottom(), pos.y()))
+                 sx = max(ir.left(), min(ir.right(), self.start_point.x()))
+                 sy = max(ir.top(), min(ir.bottom(), self.start_point.y()))
+                 if self.crop_aspect_ratio is not None:
+                     ar = self.crop_aspect_ratio
+                     dx = px - sx
+                     dy = py - sy
+                     sign_x = 1 if dx >= 0 else -1
+                     sign_y = 1 if dy >= 0 else -1
+                     max_w = (ir.right() - sx) if sign_x > 0 else (sx - ir.left())
+                     max_h = (ir.bottom() - sy) if sign_y > 0 else (sy - ir.top())
+                     w_try = max(24.0, abs(dx))
+                     h_try = w_try / ar
+                     if h_try > max_h:
+                         h_try = max_h
+                         w_try = h_try * ar
+                     if w_try > max_w:
+                         w_try = max_w
+                         h_try = w_try / ar
+                     ex = int(round(sx + sign_x * w_try))
+                     ey = int(round(sy + sign_y * h_try))
+                     self.selection_rect = QRect(QPoint(sx, sy), QPoint(ex, ey)).normalized().intersected(ir)
+                 else:
+                     self.selection_rect = QRect(QPoint(sx, sy), QPoint(px, py)).normalized().intersected(ir)
+                 self._sync_norm_from_selection_rect()
              elif self.is_moving:
                  delta = pos - self.last_mouse_pos
                  self.last_mouse_pos = pos
-                 self.selection_rect = self.selection_rect.translated(delta).intersected(self.img_draw_rect)
+                 ir = self.img_draw_rect
+                 r = self.selection_rect
+                 nx = max(ir.left(), min(ir.right() - r.width() + 1, r.x() + delta.x()))
+                 ny = max(ir.top(), min(ir.bottom() - r.height() + 1, r.y() + delta.y()))
+                 self.selection_rect = QRect(nx, ny, r.width(), r.height())
+                 self._sync_norm_from_selection_rect()
              elif self.is_resizing:
                  delta = pos - self.last_mouse_pos
                  self.last_mouse_pos = pos
+                 ir = self.img_draw_rect
                  r = self.selection_rect
                  x, y, w, h = r.x(), r.y(), r.width(), r.height()
                  dx = delta.x()
                  dy = delta.y()
 
-                 if 'L' in self.resize_handle: 
-                     x += dx
-                     w -= dx
-                 if 'R' in self.resize_handle: 
-                     w += dx
-                 if 'T' in self.resize_handle: 
-                     y += dy
-                     h -= dy
-                 if 'B' in self.resize_handle: 
-                     h += dy
-                 
-                 self.selection_rect = QRect(x, y, w, h).normalized().intersected(self.img_draw_rect)
+                 if self.crop_aspect_ratio is not None:
+                     ar = self.crop_aspect_ratio
+                     right_edge = r.right() + 1
+                     bottom_edge = r.bottom() + 1
+                     if 'L' in self.resize_handle or 'R' in self.resize_handle:
+                         new_w = max(24.0, (w - dx) if 'L' in self.resize_handle else (w + dx))
+                         new_h = new_w / ar
+                     else:
+                         new_h = max(24.0, (h - dy) if 'T' in self.resize_handle else (h + dy))
+                         new_w = new_h * ar
+
+                     # Anchor opposite edge cleanly
+                     nx = (right_edge - new_w) if 'L' in self.resize_handle else (
+                         x if 'R' in self.resize_handle else (r.center().x() - new_w * 0.5)
+                     )
+                     ny = (bottom_edge - new_h) if 'T' in self.resize_handle else (
+                         y if 'B' in self.resize_handle else (r.center().y() - new_h * 0.5)
+                     )
+
+                     # Clamp inside img_draw_rect while strictly maintaining aspect ratio
+                     max_avail_w = (right_edge - ir.left()) if 'L' in self.resize_handle else (
+                         (ir.right() + 1 - x) if 'R' in self.resize_handle else ir.width()
+                     )
+                     max_avail_h = (bottom_edge - ir.top()) if 'T' in self.resize_handle else (
+                         (ir.bottom() + 1 - y) if 'B' in self.resize_handle else ir.height()
+                     )
+                     if new_w > max_avail_w:
+                         new_w = float(max_avail_w)
+                         new_h = new_w / ar
+                     if new_h > max_avail_h:
+                         new_h = float(max_avail_h)
+                         new_w = new_h * ar
+
+                     nx = (right_edge - new_w) if 'L' in self.resize_handle else (
+                         x if 'R' in self.resize_handle else (r.center().x() - new_w * 0.5)
+                     )
+                     ny = (bottom_edge - new_h) if 'T' in self.resize_handle else (
+                         y if 'B' in self.resize_handle else (r.center().y() - new_h * 0.5)
+                     )
+                     nw_i = max(20, int(round(new_w)))
+                     nh_i = max(20, int(round(new_h)))
+                     nx_i = max(ir.left(), min(ir.right() - nw_i + 1, int(round(nx))))
+                     ny_i = max(ir.top(), min(ir.bottom() - nh_i + 1, int(round(ny))))
+                     self.selection_rect = QRect(nx_i, ny_i, nw_i, nh_i)
+                 else:
+                     if 'L' in self.resize_handle:
+                         x += dx
+                         w -= dx
+                     if 'R' in self.resize_handle:
+                         w += dx
+                     if 'T' in self.resize_handle:
+                         y += dy
+                         h -= dy
+                     if 'B' in self.resize_handle:
+                         h += dy
+                     self.selection_rect = QRect(x, y, w, h).normalized().intersected(ir)
+                 self._sync_norm_from_selection_rect()
 
              self.update()
              return
@@ -538,6 +1092,23 @@ class CanvasWidget(QWidget):
             self.setCursor(Qt.CursorShape.ArrowCursor)
             return
 
+        if self.mode == 'AI_ERASE':
+            if self.is_creating and self._ai_erase_active_stroke is not None:
+                st = self._ai_erase_active_stroke
+                valid = True
+                if st.get("kind") == "rect":
+                    b = st.get("box_norm", [0, 0, 0, 0])
+                    valid = (abs(b[2] - b[0]) > 0.003) and (abs(b[3] - b[1]) > 0.003)
+                if valid:
+                    self.ai_erase_strokes.append(st)
+                    if self.ai_erase_mask_changed:
+                        self.ai_erase_mask_changed(len(self.ai_erase_strokes))
+                self._ai_erase_active_stroke = None
+                self._ai_erase_rect_start_img = None
+            self.is_creating = False
+            self.update()
+            return
+
         if self.is_creating:
             if self.mode == 'DRAW_TEXT':
                  # Prompt for text
@@ -570,9 +1141,7 @@ class CanvasWidget(QWidget):
 
     def mouseDoubleClickEvent(self, event):
          if self.mode == 'CROP':
-             if self.crop_completed:
-                 self.crop_completed(self.selection_rect, self.scale_factor, self.img_draw_rect.x(), self.img_draw_rect.y())
-                 self.selection_rect = QRect()
+             self.apply_active_crop()
          elif self.selected_shape and self.selected_shape.type == 'text':
              # Edit Text
              text, ok = QInputDialog.getText(self, "Edit Text", "Edit text:", text=self.selected_shape.text)
@@ -582,14 +1151,35 @@ class CanvasWidget(QWidget):
                  self.update()
     
     def keyPressEvent(self, event):
+         if self.mode == 'AI_ERASE':
+              if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                   if self.ai_erase_strokes and self.ai_erase_requested:
+                        self.ai_erase_requested(self.get_ai_erase_strokes())
+                   return
+              elif event.key() == Qt.Key.Key_Escape:
+                   self.clear_ai_erase_mask()
+                   self.set_mode('SELECT_SHAPE')
+                   if self.ai_erase_cancelled:
+                        self.ai_erase_cancelled()
+                   return
+              elif event.key() == Qt.Key.Key_BracketLeft:
+                   self.set_ai_erase_brush_radius(self.ai_erase_brush_radius - 6)
+                   if self.ai_erase_brush_changed:
+                        self.ai_erase_brush_changed(self.ai_erase_brush_radius)
+                   return
+              elif event.key() == Qt.Key.Key_BracketRight:
+                   self.set_ai_erase_brush_radius(self.ai_erase_brush_radius + 6)
+                   if self.ai_erase_brush_changed:
+                        self.ai_erase_brush_changed(self.ai_erase_brush_radius)
+                   return
+
          if self.mode == 'CROP':
              if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                 if self.crop_completed:
-                      self.crop_completed(self.selection_rect, self.scale_factor, self.img_draw_rect.x(), self.img_draw_rect.y())
-                      self.selection_rect = QRect()
-                      self.update()
+                 self.apply_active_crop()
              elif event.key() == Qt.Key.Key_Escape:
-                  self.set_mode('NONE')
+                  self.set_mode('SELECT_SHAPE')
+                  if self.crop_cancelled:
+                       self.crop_cancelled()
          
          elif event.key() == Qt.Key.Key_Delete or event.key() == Qt.Key.Key_Backspace:
               if self.selected_shape:

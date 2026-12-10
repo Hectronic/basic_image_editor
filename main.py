@@ -40,6 +40,16 @@ def main(argv=None):
     window = ImageEditorApp()
     window.show()
 
+    import os
+
+    for arg in args:
+        if arg.startswith("-"):
+            continue
+        if os.path.isdir(arg):
+            window.open_folder(arg)
+        elif os.path.isfile(arg):
+            window.create_editor_tab(arg)
+
     sys.exit(app.exec())
 
 

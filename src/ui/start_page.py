@@ -17,14 +17,14 @@ from PyQt6.QtGui import QIcon, QFont, QPalette
 
 class StartPageWidget(QWidget):
     """
-    Welcome screen with Open button, Drag & Drop, and Recents.
+    Welcome screen with Open File, Open Folder, Drag & Drop, and Recents.
     """
     file_opened = pyqtSignal(str)
+    folder_opened = pyqtSignal(str)
 
     def __init__(self, recent_files=None):
         super().__init__()
         self.setAcceptDrops(True)
-        # self.recurse = [] # Unused?
 
         main_layout = QVBoxLayout(self)
         main_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -54,23 +54,23 @@ class StartPageWidget(QWidget):
         title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         main_layout.addWidget(title_lbl)
 
-        subtitle_lbl = QLabel("Revelado fotográfico 16-bit · Presets HD · Asistente Qwen IA integrado")
+        subtitle_lbl = QLabel("Revelado fotográfico 16-bit · Presets HD · Asistente Lumen IA integrado")
         subtitle_lbl.setStyleSheet("color: #8b949e; font-size: 13px; margin-bottom: 8px;")
         subtitle_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         main_layout.addWidget(subtitle_lbl)
 
-        # Open Button
+        # Open File & Open Folder Buttons
         self.open_btn = QPushButton("  Abrir Foto o RAW")
         self.open_btn.setIcon(QIcon.fromTheme("document-open"))
         self.open_btn.setIconSize(QSize(22, 22))
         self.open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.open_btn.setFixedWidth(240)
+        self.open_btn.setFixedWidth(220)
         self.open_btn.setStyleSheet("""
             QPushButton {
                 background-color: #2f81f7;
                 color: #ffffff;
                 border-radius: 8px;
-                padding: 12px 24px;
+                padding: 12px 20px;
                 font-size: 14px;
                 font-weight: 600;
                 border: none;
@@ -80,14 +80,39 @@ class StartPageWidget(QWidget):
             }
         """)
         self.open_btn.clicked.connect(self.on_open_clicked)
+
+        self.open_folder_btn = QPushButton("📁  Abrir Carpeta")
+        self.open_folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.open_folder_btn.setFixedWidth(210)
+        self.open_folder_btn.setToolTip("Abrir una carpeta completa de fotos/RAW para navegar y revelar")
+        self.open_folder_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #21262d;
+                color: #e6edf3;
+                border-radius: 8px;
+                padding: 12px 20px;
+                font-size: 14px;
+                font-weight: 600;
+                border: 1px solid #30363d;
+            }
+            QPushButton:hover {
+                background-color: #2b323b;
+                border-color: #58a6ff;
+                color: #ffffff;
+            }
+        """)
+        self.open_folder_btn.clicked.connect(self.on_open_folder_clicked)
+
         btn_row = QHBoxLayout()
+        btn_row.setSpacing(12)
         btn_row.addStretch()
         btn_row.addWidget(self.open_btn)
+        btn_row.addWidget(self.open_folder_btn)
         btn_row.addStretch()
         main_layout.addLayout(btn_row)
 
         # Subtitle / Hint
-        hint_lbl = QLabel("o arrastra tus archivos ARW, CR2, NEF, DNG, PNG o JPG aquí")
+        hint_lbl = QLabel("o arrastra una carpeta completa o archivos ARW, CR2, NEF, DNG, PNG o JPG aquí")
         hint_lbl.setStyleSheet("color: #6e7681; font-size: 12px;")
         hint_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         main_layout.addWidget(hint_lbl)
@@ -131,7 +156,10 @@ class StartPageWidget(QWidget):
                 self.add_recent(path)
 
     def on_open_clicked(self):
-        self.file_opened.emit("") 
+        self.file_opened.emit("")
+
+    def on_open_folder_clicked(self):
+        self.folder_opened.emit("")
 
     def on_recent_clicked(self, item):
         path = item.data(Qt.ItemDataRole.UserRole)
@@ -171,7 +199,13 @@ class StartPageWidget(QWidget):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
+        import os
+
         for url in event.mimeData().urls():
-            file_path = url.toLocalFile()
-            if file_path:
-                self.file_opened.emit(file_path)
+            local_path = url.toLocalFile()
+            if not local_path:
+                continue
+            if os.path.isdir(local_path):
+                self.folder_opened.emit(local_path)
+            else:
+                self.file_opened.emit(local_path)

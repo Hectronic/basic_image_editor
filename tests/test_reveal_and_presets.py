@@ -645,12 +645,13 @@ def test_interactive_history_jump_and_decluttered_ui(qtbot, tmp_path, synthetic_
     # Full timeline of 4 items remains visible in history_list so user can jump forward again
     assert window.history_list.count() == 4
 
-    # 4. Select history point [1] ("Preset: CineStill 800T") -> restores exact preset state!
+    # 4. Select history point [1] ("Preset: CineStill 800T") -> restores exact preset state & preset sliders!
     window.history_list.setCurrentRow(1)
     assert model.current_history_index == 1
     assert model.active_preset == "cinestill_800t"
     assert pytest.approx(model.preset_intensity, 0.01) == 0.85
-    assert model.ev == 0.0
+    assert pytest.approx(model.ev, 0.02) == round(0.26 * 0.85, 2)
+    assert window.sl_ev.value() == int(round(round(0.26 * 0.85, 2) * 100))
     assert np.array_equal(np.array(model.display_image), preset_pixels)
 
     # 5. Select history point [3] ("Smart Crop 1:1") -> jumps all the way forward!
@@ -818,5 +819,73 @@ def test_full_resolution_export_and_geo_replay(tmp_path):
     assert model.last_exported_size == (1600, 2400)
     with Image.open(str(undone_png)) as saved_u:
         assert saved_u.size == (1600, 2400)
+
+
+def test_preset_loads_exact_right_panel_sliders_without_double_application(qtbot, tmp_path):
+    """
+    Verifies that selecting a preset immediately positions all right-panel sliders to the
+    preset's catalog values, avoids double-applying them (pixel-identical to apply_preset),
+    scales sliders smoothly with preset intensity, resets to neutral on 'none', and lets
+    the user tweak sliders relative to the preset baseline.
+    """
+    from src.processing.preset_engine import get_preset_slider_values
+    from src.processing.raw_developer import float_to_pil
+
+    img_path = tmp_path / "preset_sync_test.png"
+    yy, xx = np.mgrid[0:120, 0:160].astype(np.float32)
+    rgb = np.stack([0.25 + 0.5 * (xx / 160.0), 0.30 + 0.4 * (yy / 120.0), 0.45 * np.ones_like(xx)], axis=-1)
+    Image.fromarray((rgb * 255).astype(np.uint8), mode="RGB").save(img_path)
+
+    window = ImageEditorApp()
+    qtbot.addWidget(window)
+    window.create_editor_tab(str(img_path))
+    tab = window.tabs.currentWidget()
+    model = tab.model
+
+    # 1. Select Electric Chroma HD at 100% -> all right sliders move to its exact catalog values
+    window.on_preset_selected("electric_chroma_hd", 1.0)
+    expected = get_preset_slider_values("electric_chroma_hd", 1.0)
+    assert window.sl_ev.value() == int(round(expected["ev"] * 100)) == 28
+    assert window.sl_shadows.value() == int(round(expected["shadows"] * 100)) == 44
+    assert window.sl_highlights.value() == int(round(expected["highlights"] * 100)) == 22
+    assert window.sl_clarity.value() == int(round(expected["clarity"] * 100)) == 42
+    assert window.sl_dehaze.value() == int(round(expected["dehaze"] * 100)) == 18
+    assert window.sl_vibrance.value() == int(round(expected["vibrance"] * 100)) == 36
+    assert window.sl_sharpen.value() == int(round(expected["sharpen"] * 100)) == 54
+    assert window.sl_contrast.value() == int(round(expected["contrast"] * 100)) == 128
+    assert window.sl_saturation.value() == int(round(expected["saturation"] * 100)) == 106
+
+    # 2. ZERO double-application: rendered display matches pure apply_preset(base_rgb, ...) identically!
+    base_rgb = model.get_base_float_rgb()
+    direct_pil = float_to_pil(apply_preset(base_rgb, "electric_chroma_hd", intensity=1.0, iso=model.iso))
+    assert np.array_equal(np.array(model.display_image), np.array(direct_pil))
+
+    # 3. Changing preset intensity smoothly scales the right-panel sliders
+    window.on_preset_intensity_changed("electric_chroma_hd", 0.5)
+    assert window.sl_ev.value() == 14
+    assert window.sl_shadows.value() == 22
+    assert window.sl_clarity.value() == 21
+    assert window.sl_contrast.value() == 114
+
+    # 4. B&W preset sets Saturation slider to 0%
+    window.on_preset_selected("blancoynegro_platino_hd", 1.0)
+    assert window.sl_saturation.value() == 0
+    assert window.sl_clarity.value() == 56
+    assert window.sl_contrast.value() == 136
+
+    # 5. Tweaking EV upward from preset baseline visibly brightens relative to preset
+    before_tweak = np.array(model.display_image, dtype=np.float32)
+    window.sl_ev.setValue(80)
+    after_tweak = np.array(model.display_image, dtype=np.float32)
+    assert float(after_tweak[..., :3].mean()) > float(before_tweak[..., :3].mean()) + 5.0
+
+    # 6. Selecting 'none' restores sliders cleanly back to neutral defaults
+    window.on_preset_selected("none", 1.0)
+    assert window.sl_ev.value() == 0
+    assert window.sl_shadows.value() == 0
+    assert window.sl_clarity.value() == 0
+    assert window.sl_contrast.value() == 100
+    assert window.sl_saturation.value() == 100
+    window.close()
 
 

@@ -28,8 +28,9 @@ build/
 log/.coverage
 log/
 
-# Embedded GGUF Model Weights (auto-downloaded on demand from GitHub Releases / HF into models/)
+# Embedded GGUF & ONNX Model Weights (auto-downloaded on demand into models/)
 models/*.gguf
+models/*.onnx
 models/*.part
 
 # Legacy one-off personal photo session scripts at repo root (replaced by portable ./reveal.sh CLI)
@@ -44,6 +45,7 @@ training/.tools/
 training/data/user_feedback.jsonl
 training/data/user_feedback.jsonl.tmp
 *.gguf
+*.onnx
 *.safetensors
 *.bin
 *.tar.gz
