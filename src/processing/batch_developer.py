@@ -26,10 +26,15 @@ import numpy as np
 from PIL import Image
 
 from src.processing.preset_engine import (
+    PRESET_ALIASES,
     PRESET_DEFINITIONS,
     apply_preset,
     get_preset_names,
     resolve_preset_id,
+)
+from src.processing.straighten import (
+    detect_horizon_angle,
+    detect_straighten_angle_detailed,
 )
 from src.processing.raw_developer import (
     RAW_EXTENSIONS,
@@ -44,6 +49,10 @@ from src.processing.reveal_assistant import (
     compute_auto_develop_params,
     compute_smart_square_crop,
 )
+from src.processing.export_formats import (
+    get_export_format,
+    save_developed_image,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -51,57 +60,38 @@ STANDARD_IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", "
 ALL_SUPPORTED_EXTENSIONS = RAW_EXTENSIONS + STANDARD_IMAGE_EXTENSIONS
 
 # Filename suffix/token -> basic_image_editor preset ID mapping for `redevelop-crops`
-FILENAME_PRESET_ALIASES: list[tuple[str, str]] = [
-    ("editorial_viva_intima_hd", "editorial_viva_hd"),
-    ("editorial_viva_hd", "editorial_viva_hd"),
-    ("editorial_viva", "editorial_viva_hd"),
-    ("electric_chroma_hd", "electric_chroma_hd"),
-    ("electric_chroma", "electric_chroma_hd"),
-    ("moderna_definida_hd", "moderna_definida_hd"),
-    ("moderna_definida", "moderna_definida_hd"),
-    ("kodachrome_64_cine", "kodachrome_64"),
-    ("kodachrome_64", "kodachrome_64"),
-    ("kodachrome", "kodachrome_64"),
-    ("blancoynegro_platino_hd", "blancoynegro_platino_hd"),
-    ("blancoynegro_platino", "blancoynegro_platino_hd"),
-    ("blanco_y_negro", "blancoynegro_platino_hd"),
-    ("cinestill_800t", "cinestill_800t"),
-    ("cinestill_800T", "cinestill_800t"),
-    ("cinestill", "cinestill_800t"),
-    ("selectivo_platino_hd", "selectivo_platino_hd"),
-    ("selectivo_platino", "selectivo_platino_hd"),
-    ("natgeo_wildlife_hd", "natgeo_wildlife_hd"),
-    ("natgeo_wildlife", "natgeo_wildlife_hd"),
-    ("natgeo_hd", "natgeo_wildlife_hd"),
-    ("bbc_earth_golden_canopy", "bbc_earth_golden_canopy"),
-    ("bbc_golden_canopy", "bbc_earth_golden_canopy"),
-    ("clasica_documental_reportaje", "clasica_documental_reportaje"),
-    ("clasica_documental", "clasica_documental_reportaje"),
-    ("tal_cual", "none"),
-]
+def _build_filename_preset_aliases() -> list[tuple[str, str]]:
+    pairs: dict[str, str] = {
+        "editorial_viva_intima_hd": "editorial_viva_hd",
+        "blanco_y_negro": "blancoynegro_platino_hd",
+        "cinestill_800T": "cinestill_800t",
+        "tal_cual": "none",
+    }
+    for pid in PRESET_DEFINITIONS:
+        if pid != "none":
+            pairs[pid] = pid
+    for alias, canonical in PRESET_ALIASES.items():
+        pairs.setdefault(alias, canonical)
+    # Match longest tokens first so specific IDs win over shorter prefixes
+    return sorted(pairs.items(), key=lambda kv: len(kv[0]), reverse=True)
+
+
+FILENAME_PRESET_ALIASES: list[tuple[str, str]] = _build_filename_preset_aliases()
 
 
 def save_float_jpeg_or_image(
     img_float: np.ndarray,
     out_path: str,
     quality: int = 96,
+    format_key: str | None = None,
 ) -> tuple[int, int]:
-    """Saves an RGB float32 [0, 1] image with studio-grade encoding (JPEG q=96 4:4:4 by default)."""
-    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    u8 = np.clip(img_float * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
-    pil_img = Image.fromarray(u8, mode="RGB")
-    ext = os.path.splitext(out_path)[1].lower()
-    if ext in (".jpg", ".jpeg"):
-        pil_img.save(out_path, format="JPEG", quality=int(quality), subsampling=0, optimize=True)
-    elif ext == ".png":
-        pil_img.save(out_path, format="PNG", optimize=True)
-    elif ext in (".tif", ".tiff"):
-        pil_img.save(out_path, format="TIFF", compression="tiff_deflate")
-    elif ext == ".webp":
-        pil_img.save(out_path, format="WEBP", quality=int(quality))
-    else:
-        pil_img.save(out_path)
-    return pil_img.size
+    """Saves an RGB float32 [0, 1] image in any supported studio format (JPEG q=96 4:4:4 by default)."""
+    return save_developed_image(
+        out_path,
+        rgb_float=img_float,
+        format_key=format_key,
+        quality=int(quality),
+    )
 
 
 def _normalize_id_tokens(ids: list[str] | None) -> list[str]:
@@ -199,68 +189,6 @@ def load_full_source_float(filepath: str, iso: int | None = None) -> tuple[np.nd
         with Image.open(filepath) as im:
             img, _ = pil_to_float(im.convert("RGB"))
     return img, detected_iso
-
-
-def detect_horizon_angle(img_float: np.ndarray, max_angle: float = 6.0) -> float:
-    """
-    Estimates a conservative counter-clockwise straightening angle (in degrees) from
-    dominant near-horizontal or near-vertical edges using HoughLinesP.
-    Returns 0.0 when no confident structural line consensus is present.
-    """
-    h, w = img_float.shape[:2]
-    scale = min(1.0, 900.0 / float(max(h, w)))
-    sw, sh = max(32, int(round(w * scale))), max(32, int(round(h * scale)))
-    small = cv2.resize(np.clip(img_float, 0.0, 1.0).astype(np.float32), (sw, sh), interpolation=cv2.INTER_AREA)
-    gray = np.clip((0.299 * small[..., 0] + 0.587 * small[..., 1] + 0.114 * small[..., 2]) * 255.0, 0, 255).astype(
-        np.uint8
-    )
-    blur = cv2.GaussianBlur(gray, (5, 5), 1.0)
-    edges = cv2.Canny(blur, 60, 160)
-    min_len = max(40, int(min(sw, sh) * 0.14))
-    lines = cv2.HoughLinesP(edges, 1, np.pi / 360.0, threshold=60, minLineLength=min_len, maxLineGap=12)
-    if lines is None:
-        return 0.0
-    lines_arr = np.asarray(lines).reshape(-1, 4)
-    if len(lines_arr) < 3:
-        return 0.0
-
-    angles: list[float] = []
-    weights: list[float] = []
-    for line in lines_arr:
-        x1, y1, x2, y2 = line
-        dx = float(x2 - x1)
-        dy = float(y2 - y1)
-        length = math.hypot(dx, dy)
-        if length < min_len:
-            continue
-        ang = math.degrees(math.atan2(dy, dx))
-        # Measure small deviation from horizontal (0/±180) or vertical (±90)
-        if abs(ang) <= max_angle:
-            dev = ang
-        elif abs(abs(ang) - 180.0) <= max_angle:
-            dev = ang - 180.0 if ang > 0 else ang + 180.0
-        elif abs(abs(ang) - 90.0) <= max_angle:
-            dev = ang - 90.0 if ang > 0 else ang + 90.0
-        else:
-            continue
-        angles.append(dev)
-        weights.append(length)
-
-    if len(angles) < 3:
-        return 0.0
-
-    arr_a = np.array(angles, dtype=np.float32)
-    arr_w = np.array(weights, dtype=np.float32)
-    order = np.argsort(arr_a)
-    arr_a = arr_a[order]
-    arr_w = arr_w[order]
-    cdf = np.cumsum(arr_w) / float(np.sum(arr_w))
-    med = float(arr_a[int(np.searchsorted(cdf, 0.5))])
-    iqr = float(arr_a[int(np.searchsorted(cdf, 0.75))] - arr_a[int(np.searchsorted(cdf, 0.25))])
-    if iqr > 2.2 or abs(med) < 0.25 or abs(med) > max_angle:
-        return 0.0
-    # Positive `med` means lines slope downward left->right, so rotate counter-clockwise by +med
-    return round(med, 2)
 
 
 def _inscribed_crop_margin(w: int, h: int, angle_deg: float) -> tuple[float, float]:
@@ -406,6 +334,13 @@ def build_contact_sheet(
         canvas[y0 : y0 + cell_h, x0 : x0 + cell_w] = (28, 32, 38)
         bgr = cv2.imread(path)
         if bgr is None:
+            try:
+                with Image.open(path) as pim:
+                    rgb_u8 = np.asarray(pim.convert("RGB"), dtype=np.uint8)
+                    bgr = cv2.cvtColor(rgb_u8, cv2.COLOR_RGB2BGR)
+            except Exception:
+                continue
+        if bgr is None:
             continue
         ih, iw = bgr.shape[:2]
         scale = min(thumb_w / float(iw), thumb_h / float(ih))
@@ -448,6 +383,10 @@ def _parse_presets_arg(presets: list[str] | None, analysis: dict) -> list[str]:
                     if p not in resolved:
                         resolved.append(p)
             elif t == "all":
+                for p in valid_ids:
+                    if not PRESET_DEFINITIONS[p].get("is_variant") and p not in resolved:
+                        resolved.append(p)
+            elif t == "all_variants":
                 for p in valid_ids:
                     if p not in resolved:
                         resolved.append(p)
@@ -568,13 +507,17 @@ def _develop_single_photo_job(job: dict) -> dict:
             if not os.path.exists(raw_dst):
                 shutil.copy2(filepath, raw_dst)
 
+        fmt_meta = get_export_format(job.get("output_format") or "jpeg")
+        out_fmt_key = fmt_meta["key"]
+        out_ext = fmt_meta["ext"]
+
         # 4. Save "tal cual" clean full-res master if requested
         if include_tal_cual:
-            tc_name = f"{slug}_00_tal_cual.jpg"
+            tc_name = f"{slug}_00_tal_cual{out_ext}"
             tc_dir = os.path.join(out_dir, "00_tal_cual_todas") if session_layout else photo_dir
             tc_path = os.path.join(tc_dir, tc_name)
             if force or not os.path.exists(tc_path):
-                save_float_jpeg_or_image(dev_master, tc_path, quality=quality)
+                save_float_jpeg_or_image(dev_master, tc_path, quality=quality, format_key=out_fmt_key)
             saved_files.append(tc_path)
             contact_entries.append(("00_tal_cual", tc_path))
 
@@ -605,15 +548,15 @@ def _develop_single_photo_job(job: dict) -> dict:
             cropped = rotate_and_crop_float(dev_master, angle_deg=c_ang, crop_box_norm=c_box)
             for p_idx, pid in enumerate(c_presets, 1):
                 if c_name:
-                    fname = f"{slug}_{c_name}_{pid}.jpg"
+                    fname = f"{slug}_{c_name}_{pid}{out_ext}"
                     cap = f"{c_name} / {pid}"
                 else:
-                    fname = f"{slug}_v{p_idx}_{pid}.jpg"
+                    fname = f"{slug}_v{p_idx}_{pid}{out_ext}"
                     cap = f"v{p_idx} {pid}"
                 out_path = os.path.join(photo_dir, fname)
                 if force or not os.path.exists(out_path):
                     graded = apply_preset(cropped, pid, intensity=preset_intensity, iso=iso)
-                    save_float_jpeg_or_image(graded, out_path, quality=quality)
+                    save_float_jpeg_or_image(graded, out_path, quality=quality, format_key=out_fmt_key)
                     del graded
                 saved_files.append(out_path)
                 contact_entries.append((cap, out_path))
@@ -629,12 +572,12 @@ def _develop_single_photo_job(job: dict) -> dict:
             sq_spec = tuple(float(v) for v in sq_spec_raw) if sq_spec_raw else None
 
             insta_dir = os.path.join(out_dir, "00_formato_1x1_instagram") if session_layout else photo_dir
-            insta_name = f"{slug}_1x1_{insta_preset}.jpg"
+            insta_name = f"{slug}_1x1_{insta_preset}{out_ext}"
             insta_path = os.path.join(insta_dir, insta_name)
             if force or not os.path.exists(insta_path):
                 sq_img = crop_square_1to1_float(dev_master, angle_deg=base_angle, sq_spec=sq_spec)
                 sq_graded = apply_preset(sq_img, insta_preset, intensity=preset_intensity, iso=iso)
-                save_float_jpeg_or_image(sq_graded, insta_path, quality=quality)
+                save_float_jpeg_or_image(sq_graded, insta_path, quality=quality, format_key=out_fmt_key)
                 del sq_img, sq_graded
             saved_files.append(insta_path)
             contact_entries.append((f"1x1 {insta_preset}", insta_path))
@@ -694,6 +637,7 @@ def develop_session(
     include_contact_sheet: bool | None = None,
     copy_raws: bool | None = None,
     quality: int = 96,
+    output_format: str = "jpeg",
     workers: int = 3,
     force: bool = True,
     dry_run: bool = False,
@@ -757,6 +701,7 @@ def develop_session(
                 "include_contact_sheet": session_layout if include_contact_sheet is None else include_contact_sheet,
                 "copy_raws": session_layout if copy_raws is None else copy_raws,
                 "quality": quality,
+                "output_format": output_format,
                 "force": force,
                 "dry_run": dry_run,
             }

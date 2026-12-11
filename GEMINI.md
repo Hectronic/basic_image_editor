@@ -99,22 +99,19 @@ Antes de dar una sesión por terminada:
 
 ---
 
-## 3. Catálogo Unificado de 10 Presets Curados (`GUI` + `CLI`)
+## 3. Catálogo Unificado de 144 Presets y Subvariantes (36 Familias × 4 · `GUI` + `CLI` + `Lote`)
 
-Fuente única de verdad: [`src/processing/presets_catalog.json`](src/processing/presets_catalog.json) (documentación extendida en [`docs/PRESETS_REVELADO.md`](docs/PRESETS_REVELADO.md)). Consultar siempre con `./reveal.sh presets`.
+Fuente única de verdad: [`src/processing/presets_catalog.json`](src/processing/presets_catalog.json) + matriz de subvariantes en [`src/processing/preset_engine.py`](src/processing/preset_engine.py) + recomendador semántico y preferencias en [`src/processing/preset_recommender.py`](src/processing/preset_recommender.py) (7 categorías consistentes en toda la app). Consultar familias con `./reveal.sh presets` o todas las 144 subvariantes con `./reveal.sh presets --variants`.
 
-| ID Canónico | Alias aceptados | Estilo y uso principal |
-| :--- | :--- | :--- |
-| `electric_chroma_hd` | `electric_chroma` | ★ **Favorito #1**: sombras índigo/zafiro, luces doradas, brillo especular, ideal noche/neones/mercados. |
-| `moderna_definida_hd` | `moderna_definida` | ★ **Nitidez HD**: documental limpio, claridad/antineblina cristalina, color fiel y negros firmes. |
-| `editorial_viva_hd` | `editorial_viva_intima_hd`, `editorial_viva` | ★ **Retratos**: luz dorada suave, piel orgánica y máxima protección anti-quemado en rojos/telas. |
-| `kodachrome_64` | `kodachrome_64_cine`, `kodachrome` | Analógico cálido documental (rojos/ámbar ricos, sin grano). |
-| `blancoynegro_platino_hd` | `blancoynegro_platino` | Monocromo platino-paladio de alto microcontraste y negros profundos sin grano. |
-| `cinestill_800t` | `cinestill_800t_halacion`, `cinestill` | Tungsteno nocturno teal/ámbar con halación cálida alrededor de focos y velas. |
-| `selectivo_platino_hd` | `selectivo_platino` | Aislamiento cromático cálido (rojos/dorados) sobre fondo platino líquido. |
-| `clasica_documental_reportaje` | `clasica_documental` | Reportaje exterior equilibrado con antineblina suave y colores naturales. |
-| `natgeo_wildlife_hd` | `natgeo_hd`, `natgeo_wildlife` | Fauna/campo/mercado con máximo microcontraste de texturas y pelaje. |
-| `bbc_earth_golden_canopy` | `bbc_golden_canopy` | Luz cálida de dosel dorado, sombras verde-bosque y halo atmosférico suave. |
+| Categoría | Familias Maestras (cada una con Estándar + 3 subvariantes) |
+| :--- | :--- |
+| **★ Destacados (3 · 12 presets)** | `electric_chroma_hd`, `moderna_definida_hd`, `editorial_viva_hd` *(Suave / Intensa / Cálida)* |
+| **🗞️ Documental & Reportaje (5 · 20 presets)** | `clasica_documental_reportaje`, `natgeo_wildlife_hd`, `leica_street_crisp`, `arquitectura_acero_hd`, `paisaje_alpes_hd` *(Limpia / Contraste / Fría Editorial)* |
+| **🎞️ Analógico & Película (7 · 28 presets)** | `kodachrome_64`, `kodak_portra_400`, `fuji_velvia_50`, `fuji_classic_chrome`, `kodak_gold_200`, `agfa_vista_retro`, `fuji_pro_400h` *(Sobreexp. +1 / Push +1 / Mate & Grano)* |
+| **🎬 Cine & Nocturno (7 · 28 presets)** | `cinestill_800t`, `bbc_earth_golden_canopy`, `teal_orange_blockbuster`, `neon_tokyo_cyber`, `hora_dorada_cine`, `hora_azul_nordica`, `cinema_blade_amber` *(Atmosférica / Dramática / Halación Cine)* |
+| **👤 Retrato & Moda (4 · 16 presets)** | `retrato_piel_seda`, `moda_pastel_aireado`, `editorial_moody_ambar`, `boda_atemporal_suave` *(Luminosa / Dorada / Mate Editorial)* |
+| **◐ Blanco y Negro (6 · 24 presets)** | `blancoynegro_platino_hd`, `tri_x_400_callejero`, `ilford_hp5_suave`, `bn_clave_alta_estudio`, `bn_sepia_archivo`, `leica_monochrom_crisp` *(Alto Contraste / Grises Suaves / Selenio & Grano)* |
+| **🎨 Artístico & Creativo (4 · 16 presets)** | `selectivo_platino_hd`, `cross_process_lomo`, `mate_bosque_nordico`, `verano_mediterraneo` *(Sutil / Impacto / Mate Vintage)* |
 
 ---
 
@@ -137,11 +134,13 @@ Fuente única de verdad: [`src/processing/presets_catalog.json`](src/processing/
 ```bash
 ./run.sh
 ```
-La GUI comparte exactamente el mismo motor v3.0 (`src/processing/`) y ofrece:
-- Los **10 presets curados** con miniaturas en vivo y deslizador de intensidad `0–100%` (más presets personalizados).
-- Panel *Revelado Fotográfico*: Exposición EV, Sombras, Altas Luces, Temperatura WB, Reducción de Ruido, Nitidez HD, **Claridad**, **Antineblina**, **Intensidad Color** y **Enderezado fino (`±15°`)**.
-- Acciones rápidas: **`📁 Carpeta` (`Ctrl+Shift+O`)** + tira virtualizada inferior **`🎞️ Tira` (`Ctrl+B`, `Alt+←`/`Alt+→`)** para explorar carpetas con cientos/miles de RAW (miniaturas embebidas `rawpy.extract_thumb`, caché LRU acotada, navegación en pestaña única con memoria de recetas por foto, filtros `Todas / Solo RAW / Editadas` y copiar/pegar ajustes), `✨ Auto-Revelar`, `📐 1:1`, **`📏 Enderezar`** (horizonte automático), `🛡️ Limpiar IA`, `✂️ Fondo`, **`🪄 Borrar IA` (`Ctrl+E`)** (borrado y relleno generativo por contexto 100 % local con `models/lama_fp32.onnx` vía `onnxruntime`, pincel/rectángulo con cursor en vivo, ROI nativo 24 MP y *fallback* offline), **`📂 Lote RAW`** y botón directo **`💬 Chat IA` (`Ctrl+Shift+I`)** con chat 100 % local en proceso (`llama-cpp-python`, **sin Ollama**), *chips* rápidos, badges de cambios aplicados, inspector JSON `{ }` y soporte multi-comando (presets, 13 ajustes v3.0, enderezado, recortes `1:1`/`4:5`/`5:4`/`3:2`/`2:3`/`16:9`/`9:16` y caja normalizada, rotaciones 90°/180°, volteos, deshacer/rehacer y presets custom).
-- Al guardar (`Ctrl+S`), renderiza automáticamente desde el RAW/archivo original a **resolución nativa completa** en segundo plano con barra de progreso animada y contador de tiempo en vivo (`ExportProgressDialog`), reproduciendo todas las rotaciones, recortes (incluidos los ejecutados por chat), ajustes y anotaciones vectoriales. Además permite guardar **versiones no destructivas sin exportar** (`🔖 +Versión`, `Ctrl+Shift+S`) en `.bie_versions.json` por carpeta.
+La GUI comparte exactamente el mismo motor v3.1 (`src/processing/`) organizado con la **misma arquitectura de 6 dominios** (`Archivo`, `Edición`, `Geometría`, `Filtros`, `IA`, `Vista`) en barra de menús, barra de herramientas agrupada, barras contextuales y panel derecho plegable:
+- **144 presets y subvariantes en 7 categorías**: el panel `🎨 Filtros` muestra por defecto una **selección ajustada a la foto actual (`✨ Selección ajustada`)** + barra persistente de **🕒 Últimos usados** + píldoras de **subvariantes** en 1 clic + favoritos + buscador semántico; y **`🗂️ Explorar todos (144)` (`Ctrl+P`)** abre el Explorador Visual completo (`src/ui/preset_browser_dialog.py`) con categorías, etiquetas clicables y cuadrícula lazy de previsualizaciones en vivo.
+- **Asistente IA flotante (`Lumen` — `FloatingAssistantMascot` + `RevealAssistantDock`)**: personaje animado flotante en la esquina inferior derecha (arrastrable a cualquier punto de la ventana; doble clic para volver a la esquina; clic derecho para acciones rápidas) que abre un chat flotante conectado con la sesión activa para revelar, enderezar, recortar, aplicar el mejor preset, elegir uno guiado por el usuario, alterar presets/subvariantes o sugerir existentes con chips clicables en 1 clic.
+- Panel *Revelado Fotográfico* agrupado en secciones plegables (`Luz y Tono`, `Color`, `Detalle y Atmósfera`, `Geometría y Enderezado`, `Ajustes Clásicos`).
+- **Estudio de Enderezado (`📏 Enderezar`)**: auto-enderezado sub-píxel mejorado (`src/processing/straighten.py`: OpenCV LSD + Hough adaptativo + coherencia direccional anti-ruido + compensación de perspectiva en edificios), herramientas interactivas de trazado en lienzo (**`➖ Eje Horiz.`**, **`┃ Eje Vert.`**, **`⚖️ Eje Auto`**), pasos finos (`±0.1° / ±0.5°`), `↺ 0°` y guías configurables (`Tercios 3×3`, `Nivel 6×6`, `Áurea`, `Diagonales`, `✚ Centro`).
+- Acciones agrupadas: **`Abrir ▾` (`Ctrl+O` / `Ctrl+Shift+O` carpeta / `📂 Lote RAW`)**, **`Guardar ▾` (`Ctrl+S` exportar HD / `Ctrl+Shift+S` versión sin exportar)**, tira virtualizada **`🎞️ Tira` (`Ctrl+B`, `Alt+←`/`Alt+→`)**, **`✂️ Recortar ▾`** (proporciones interactivas `Libre`, `1:1`, `4:3`, `4:5`, `3:2`, `16:9` + `⇄ Invertir` + `✨ Auto-centrar`), **`⟳ Transformar ▾`** (`90°`/`180°`/volteos), **`✨ Auto-Revelar` (`Ctrl+R`)**, **`🪄 Borrar IA` (`Ctrl+E`, LaMa ONNX local)** y **`🤖 IA ▾`** (`💬 Chat IA` `Ctrl+Shift+I`, `✂️ Fondo`, `🛡️ Limpiar IA`).
+- Al guardar (`Ctrl+S` → `ExportOptionsDialog`, o `Guardar ▾ ▸ Exportar rápido como...`), permite elegir entre **15 formatos nativos** (`JPEG HD 4:4:4`, `PNG 8-bit`, **`PNG 16-bit`**, `WebP`, `WebP Sin pérdida`, **`AVIF`**, `TIFF 8-bit`, **`TIFF 16-bit`**, `JPEG 2000`, `PDF 300 DPI`, `BMP`, `TGA`, `QOI`, `GIF`, `ICO`) — compartidos también por CLI (`--format`) y Lote —, renderiza a **resolución nativa completa** en segundo plano (`ExportProgressDialog`, con `uint16` directo desde `float32` en `TIFF/PNG 16-bit`) y **guarda automáticamente una versión no destructiva** en `.bie_versions.json` en cada exportación (además de `🔖 +Versión` `Ctrl+Shift+S` sin exportar).
 
 ---
 
@@ -163,7 +162,8 @@ Todo el pipeline de entrenamiento QLoRA / MLX, datasets sintéticos y exportaci�
 - `run.sh` / `reveal.sh` — Lanzadores portables que crean/usan el `venv/` local del repositorio.
 - `src/processing/`:
   - `raw_developer.py` — Decodificador RAW 16-bit v3.0 y operadores `float32` de estudio.
-  - `presets_catalog.json` — Catálogo único de los 10 presets curados.
+  - `export_formats.py` — Motor unificado de exportación en 15 formatos (incluyendo TIFF/PNG 16-bit reales desde `float32`, AVIF, WebP, JP2, PDF).
+  - `presets_catalog.json` — Catálogo único de las 36 familias maestras (144 presets con subvariantes).
   - `preset_engine.py` — Ejecutor unificado `apply_studio_preset_params` + `resolve_preset_id` + presets custom.
   - `reveal_assistant.py` — Diagnóstico de escena/ISO, `compute_auto_develop_params`, Smart Crop 1:1 y limpieza IA/C2PA.
   - `batch_developer.py` — Motor *headless* de sesiones, recetas JSON, hojas de contacto y `redevelop_crops_from_raw` (SIFT + NCC).

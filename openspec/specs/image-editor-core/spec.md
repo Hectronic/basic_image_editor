@@ -27,12 +27,23 @@ The system SHALL expose the full chronological edit timeline (`history` + undone
 - **WHEN** the user applies multiple edits (e.g., preset selection, EV slider adjustment, 1:1 crop) and clicks an earlier entry in `history_list`
 - **THEN** the canvas image, sliders, and active preset immediately revert to that exact historical state while keeping later steps selectable (displayed as future states) so clicking a later entry restores it again
 
-### Requirement: Decluttered Dark-Studio Workspace Layout
-The system SHALL present a spacious dark-studio UI by tabifying left-side panels (`🎨 Presets` and `💬 Asistente IA`), hiding secondary annotation tools (`Drawing Toolbar`) behind an on-demand `"✏️ Anotar"` toggle, collapsing classic adjustments (`Brillo`, `Contraste`, `Saturación`) and detailed histogram diagnostics by default, and displaying live formatted value readouts next to every slider.
+### Requirement: Unified 6-Domain Dark-Studio Workspace, Menus & Collapsible Panels
+The system SHALL present a logically grouped, consistent workspace across the entire application using 6 unified functional domains (`Archivo`, `Edición`, `Geometría`, `Filtros`, `IA`, `Vista`) shared identically between the main `QMenuBar`, the compact grouped `QToolBar` dropdown menus (`Abrir ▾`, `Guardar ▾`, `✂️ Recortar ▾`, `📏 Enderezar ▾`, `⟳ Transformar ▾`, `🤖 IA ▾`, `📐 Guías ▾`), left tabified docks (`🎨 Filtros` with category filter + search and `💬 Chat & Asistente IA`), contextual on-demand toolbars (`Recortar`, `Enderezar`, `Borrar IA`, `Anotar`), and collapsible right-panel sections (`Luz y Tono`, `Color`, `Detalle y Atmósfera`, `Geometría y Enderezado`, and default-folded `Ajustes Clásicos`).
 
-#### Scenario: Spacious Default Photo Reveal Workspace
+#### Scenario: Consistent Menu, Toolbar, and Sidebar Organization
 - **WHEN** the user opens a RAW or standard photo in the editor
-- **THEN** only the single main toolbar is shown at the top, left docks share full vertical height via tabs, and collapsible sections remain folded until explicitly expanded
+- **THEN** all 6 unified menus (`Archivo`, `Edición`, `Geometría`, `Filtros`, `IA`, `Vista`) and grouped toolbar controls share the exact same actions, filter categories, and guide settings, while contextual toolbars and classic sliders remain hidden/folded until requested
+
+### Requirement: Precision Auto-Straighten & Interactive Horizontal/Vertical Axis Alignment Tools
+The system SHALL provide an upgraded sub-pixel auto-straightening engine (`src/processing/straighten.py`) combining OpenCV LSD, adaptive Canny/Hough fallback, directional edge-coherence filtering (preventing false positives on noise/foliage), separated horizontal/vertical consensus modes with architectural keystoning compensation, and a dedicated contextual Straighten Toolbar (`straighten_toolbar`) supporting 1-click Auto-Straighten (flashing detected structural consensus lines on canvas), interactive canvas line tracing for **Horizontal axis (`STRAIGHTEN_H`)**, **Vertical axis (`STRAIGHTEN_V`)**, and **Auto H/V axis (`STRAIGHTEN_AUTO`)** with live 0°/90° dashed target previews and angle badges, plus fine `±0.1° / ±0.5°` nudge buttons and `↺ 0°` reset.
+
+#### Scenario: Straighten by Tracing a Horizontal or Vertical Reference Line
+- **WHEN** the user activates `➖ Eje Horiz.` (`STRAIGHTEN_H`) or `┃ Eje Vert.` (`STRAIGHTEN_V`) and drags a line along a tilted horizon or vertical building edge on the canvas
+- **THEN** `CanvasWidget` draws the live alignment line, dashed 0°/90° reference target, and real-time angle pill, and upon release `ImageModel.straighten_by_reference_line` rotates the image non-destructively (Lanczos4 + inscribed crop) by the exact angle needed to make that line strictly horizontal or vertical, updating the slider, toolbar angle readout, and Undo/Redo history
+
+#### Scenario: Upgraded Auto-Straighten on Soft Horizons, Verticals, and Perspective Keystoning
+- **WHEN** the user triggers Auto-Straighten on a tilted landscape, soft sea/sky horizon, or pitched architectural photo with converging verticals (or pure random noise)
+- **THEN** `detect_straighten_angle_detailed` accurately recovers the roll angle with high confidence (balancing left/right perspective convergence on buildings and returning `0.0°` with `axis="none"` on unstructured noise) and displays detected reference lines and confidence diagnostics in the status bar
 
 ### Requirement: Configurable Composition Guides & Interactive Aspect-Ratio Crop Framing
 The system SHALL render configurable high-contrast composition guides (`thirds` 3×3 Rule of Thirds, `grid` 6×6 leveling grid, `golden` Golden Ratio Phi, `diagonals`, or `none`) plus an independent toggleable center cross (`✚ Centro`) directly over the photo during both interactive cropping (`CROP` mode) and horizon straightening (`sl_straighten` drag or pinned `📏 Guías`), and SHALL provide a contextual Crop Toolbar offering 1-click aspect-locked interactive frames (`Libre`, `1:1`, `4:3`, `4:5`, `3:2`, `16:9`, orientation flip `⇄ Invertir`, and saliency `✨ Auto-centrar`) where the user drags/resizes the frame to decide what stays inside vs outside before applying (`✓ Aplicar` / `Enter`).
@@ -44,3 +55,14 @@ The system SHALL render configurable high-contrast composition guides (`thirds` 
 #### Scenario: Live Leveling & Center Guides While Straightening
 - **WHEN** the user presses and drags the `Enderezado` slider (or pins `📏 Guías`)
 - **THEN** `CanvasWidget` immediately displays the configured composition grid and emphasized horizontal/vertical center lines over the photo for accurate horizon alignment
+
+### Requirement: Exact Straighten-to-Crop Framing Fidelity & Multi-Format Native Export
+The system SHALL bake any active fine `straighten_angle` chronologically into `_geo_ops` (`{"op": "straighten", "angle": ...}`) before executing subsequent coordinate-dependent geometric operations (`crop`, `crop_normalized`, `smart_crop_aspect`, `rotate`, `flip`, `ai_inpaint`) and SHALL apply interactive crops using exact floating-point normalized coordinates (`crop_norm_rect`), ensuring zero upward/leftward crop drift across preview, saved versions, and 24 MP native export. Furthermore, the system SHALL provide a unified multi-format export engine (`src/processing/export_formats.py`) and studio `ExportOptionsDialog` (`Ctrl+S` + `Exportar rápido como...`) supporting 15 native formats — JPEG HD 4:4:4, PNG 8-bit, **PNG 16-bit (`uint16` directly from `float32`)**, WebP (lossy & lossless), AVIF, TIFF 8-bit Deflate, **TIFF 16-bit (`uint16` directly from `float32`)**, JPEG 2000, PDF 300 DPI, BMP, TGA RLE, QOI, GIF, and multi-resolution ICO — shared identically across GUI, CLI (`--format`), and Batch Dialog.
+
+#### Scenario: Cropping After Straightening Preserves Exact Framed Pixels on Preview and Full-Res Export
+- **WHEN** the user straightens a photo (e.g. `+5.0°`) and then frames and applies a crop rectangle on the canvas
+- **THEN** `ImageModel` bakes the straighten step into `_geo_ops` before the crop, resets the live straighten slider to `0.0°` without double-rotating, produces a preview and native full-resolution export matching the exact framed pixels (< 0.002 normalized drift), and `Ctrl+Z` cleanly restores the uncropped image with `+5.0°` straighten
+
+#### Scenario: Exporting in Multi-Format Studio Formats Including True 16-bit TIFF and AVIF
+- **WHEN** the user exports a developed photo in `AVIF`, `WebP`, `TIFF 16-bit`, `PNG 16-bit`, `PDF 300 DPI`, or any other supported format via `ExportOptionsDialog`, `ImageModel.save_image()`, or CLI `--format`
+- **THEN** `save_developed_image` writes a valid full-resolution output file (with true `uint16` depth directly from `float32` for `tiff16` and `png16`) and updates the output extension and quality controls automatically

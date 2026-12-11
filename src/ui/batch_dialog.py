@@ -15,6 +15,7 @@ from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QComboBox,
     QDialog,
     QFileDialog,
     QHBoxLayout,
@@ -30,7 +31,13 @@ from PyQt6.QtWidgets import (
 )
 
 from src.processing.batch_developer import develop_session
-from src.processing.preset_engine import PRESET_DEFINITIONS
+from src.processing.export_formats import EXPORT_FORMATS
+from src.processing.preset_engine import (
+    PRESET_CATEGORY_ICONS,
+    PRESET_DEFINITIONS,
+    get_preset_categories,
+    get_presets_by_category,
+)
 
 
 class BatchRevealWorker(QThread):
@@ -97,23 +104,46 @@ class BatchRevealDialog(QDialog):
         out_row.addWidget(btn_out)
         layout.addLayout(out_row)
 
-        # Multi-select preset list
-        layout.addWidget(QLabel("Presets a generar (sin selección o 'auto' = recomendados por escena):"))
+        # Multi-select preset list grouped by unified studio categories
+        preset_hdr = QHBoxLayout()
+        preset_hdr.addWidget(QLabel("Filtros / Presets a generar (sin selección o 'auto' = recomendados):"))
+        preset_hdr.addStretch()
+        self.chk_batch_variants = QCheckBox("Subvariantes")
+        self.chk_batch_variants.setChecked(False)
+        self.chk_batch_variants.setToolTip("Incluir las subvariantes (Suave, Intensa, Mate, etc.) en la lista")
+        self.chk_batch_variants.toggled.connect(self._filter_preset_list)
+        preset_hdr.addWidget(self.chk_batch_variants)
+        self.preset_cat_combo = QComboBox()
+        self.preset_cat_combo.addItem("Todas las categorías", "ALL")
+        for cat in get_preset_categories(include_base=False):
+            icon = PRESET_CATEGORY_ICONS.get(cat, "•")
+            self.preset_cat_combo.addItem(f"{icon} {cat}", cat)
+        self.preset_cat_combo.currentIndexChanged.connect(self._filter_preset_list)
+        preset_hdr.addWidget(self.preset_cat_combo)
+        layout.addLayout(preset_hdr)
+
         self.preset_list = QListWidget()
         self.preset_list.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
-        self.preset_list.setMaximumHeight(150)
+        self.preset_list.setMaximumHeight(165)
 
-        auto_item = QListWidgetItem("✨ Automático según escena (3–4 mejores presets)")
+        auto_item = QListWidgetItem("✨ Automático según escena (3–4 mejores filtros)")
         auto_item.setData(Qt.ItemDataRole.UserRole, "auto")
+        auto_item.setData(Qt.ItemDataRole.UserRole + 1, "ALL")
+        auto_item.setData(Qt.ItemDataRole.UserRole + 2, False)
         self.preset_list.addItem(auto_item)
         auto_item.setSelected(True)
 
-        for pid, meta in PRESET_DEFINITIONS.items():
-            if pid == "none":
-                continue
-            item = QListWidgetItem(f"{meta['name']}  [{meta['category']}]")
-            item.setData(Qt.ItemDataRole.UserRole, pid)
-            self.preset_list.addItem(item)
+        for cat, items in get_presets_by_category(include_base=False, include_variants=True).items():
+            icon = PRESET_CATEGORY_ICONS.get(cat, "•")
+            for meta in items:
+                is_var = bool(meta.get("is_variant", False))
+                prefix = "   ↳ " if is_var else f"{icon} "
+                item = QListWidgetItem(f"{prefix}{meta['name']}  [{cat}]")
+                item.setData(Qt.ItemDataRole.UserRole, meta["id"])
+                item.setData(Qt.ItemDataRole.UserRole + 1, cat)
+                item.setData(Qt.ItemDataRole.UserRole + 2, is_var)
+                item.setHidden(is_var)
+                self.preset_list.addItem(item)
         layout.addWidget(self.preset_list)
 
         # Options row
@@ -133,6 +163,13 @@ class BatchRevealDialog(QDialog):
         opts_row2.addWidget(self.chk_dry_run)
 
         opts_row2.addStretch()
+        opts_row2.addWidget(QLabel("Formato:"))
+        self.format_combo = QComboBox()
+        for fmt in EXPORT_FORMATS:
+            self.format_combo.addItem(f"{fmt['label']} ({fmt['ext']})", fmt["key"])
+        self.format_combo.setToolTip("Formato de salida para todas las imágenes reveladas en lote")
+        opts_row2.addWidget(self.format_combo)
+
         opts_row2.addWidget(QLabel("Procesos:"))
         self.spin_workers = QSpinBox()
         self.spin_workers.setRange(1, 4)
@@ -169,6 +206,17 @@ class BatchRevealDialog(QDialog):
         btn_row.addWidget(self.btn_run)
         layout.addLayout(btn_row)
 
+    def _filter_preset_list(self):
+        cat = self.preset_cat_combo.currentData() or "ALL"
+        show_variants = self.chk_batch_variants.isChecked()
+        for i in range(self.preset_list.count()):
+            item = self.preset_list.item(i)
+            item_cat = item.data(Qt.ItemDataRole.UserRole + 1)
+            is_var = bool(item.data(Qt.ItemDataRole.UserRole + 2))
+            hide_cat = cat != "ALL" and item_cat != "ALL" and item_cat != cat
+            hide_var = is_var and not show_variants
+            item.setHidden(hide_cat or hide_var)
+
     def _browse_source(self):
         d = QFileDialog.getExistingDirectory(self, "Elegir carpeta de sesión RAW", self.src_input.text())
         if d:
@@ -204,6 +252,7 @@ class BatchRevealDialog(QDialog):
             "presets": presets,
             "auto_straighten": self.chk_auto_straighten.isChecked(),
             "session_layout": session_layout,
+            "output_format": str(self.format_combo.currentData() or "jpeg"),
             "workers": int(self.spin_workers.value()),
             "dry_run": self.chk_dry_run.isChecked(),
             "force": True,
@@ -245,8 +294,9 @@ class BatchRevealDialog(QDialog):
         self.btn_run.setEnabled(True)
         self.progress_bar.setValue(100)
         ok_n = sum(1 for r in results if r.get("status") in ("OK", "DRY_OK"))
-        jpg_n = sum(len(r.get("saved", [])) for r in results)
-        self.log_box.append(f"\n✅ Completado: {ok_n}/{len(results)} fotos ({jpg_n} JPGs).")
+        out_n = sum(len(r.get("saved", [])) for r in results)
+        fmt_lbl = self.format_combo.currentText()
+        self.log_box.append(f"\n✅ Completado: {ok_n}/{len(results)} fotos ({out_n} archivos · {fmt_lbl}).")
 
     def _on_failed(self, err_msg: str):
         self.btn_run.setEnabled(True)

@@ -26,6 +26,8 @@ from src.processing.llm_chat_agent import (
 )
 
 DEFAULT_FEEDBACK_LOG_PATH = os.path.join(REPO_ROOT, "training", "data", "user_feedback.jsonl")
+DEFAULT_PREFERENCES_LOG_PATH = os.path.join(REPO_ROOT, "training", "data", "user_preferences.jsonl")
+DEFAULT_PREFERENCE_THUMBS_DIR = os.path.join(REPO_ROOT, "training", "data", "preference_thumbs")
 
 SANITIZED_STATE_KEYS = (
     "active_preset",
@@ -317,3 +319,207 @@ class ChatFeedbackStore:
     def export_negative_examples(self) -> list[dict[str, Any]]:
         """Returns negatively rated interactions (rating == -1) for human curation into hard-negatives."""
         return [rec for rec in self.load_all() if rec.get("rating") == -1]
+
+
+class PreferenceDatasetStore:
+    """
+    Captures every real user develop decision — saved versions (`🔖 +Versión`),
+    exports (`Ctrl+S`), and custom presets — paired with photometric visual telemetry
+    AND an optional compact 384px RGB thumbnail (`training/data/preference_thumbs/`,
+    gitignored) so both text LLMs (V2/V3) and future multimodal VLMs (e.g. Qwen2.5-VL)
+    can learn the photographer's personal preset & tone preferences.
+    """
+
+    def __init__(
+        self,
+        log_path: str | Path | None = None,
+        thumbs_dir: str | Path | None = None,
+    ):
+        self._explicit_path = str(log_path) if log_path is not None else None
+        self._explicit_thumbs_dir = str(thumbs_dir) if thumbs_dir is not None else None
+
+    @property
+    def path(self) -> Path:
+        return Path(self._explicit_path or DEFAULT_PREFERENCES_LOG_PATH)
+
+    @property
+    def thumbs_dir(self) -> Path:
+        return Path(self._explicit_thumbs_dir or DEFAULT_PREFERENCE_THUMBS_DIR)
+
+    def _save_vlm_thumbnail(self, pref_id: str, rgb_pil) -> str | None:
+        if rgb_pil is None:
+            return None
+        try:
+            from PIL import Image
+
+            im = rgb_pil.convert("RGB")
+            im.thumbnail((384, 384), Image.Resampling.LANCZOS)
+            tdir = self.thumbs_dir
+            tdir.mkdir(parents=True, exist_ok=True)
+            out_path = tdir / f"{pref_id}.jpg"
+            im.save(out_path, format="JPEG", quality=88, optimize=True)
+            return f"preference_thumbs/{pref_id}.jpg"
+        except Exception:
+            return None
+
+    def record_preference(
+        self,
+        *,
+        event: str,
+        recipe: dict[str, Any],
+        analysis: dict[str, Any] | None = None,
+        source_name: str = "",
+        version_name: str = "",
+        export_format: str = "",
+        custom_preset_id: str = "",
+        custom_preset_recipe: dict[str, Any] | None = None,
+        preview_pil=None,
+    ) -> str:
+        """Persists a single user develop preference record (thread-safe JSONL + optional 384px thumb)."""
+        now = datetime.now(timezone.utc).astimezone()
+        pref_id = f"{now.strftime('%Y%m%dT%H%M%S')}_{uuid.uuid4().hex[:8]}"
+
+        an = analysis if isinstance(analysis, dict) else {}
+        visual_analysis = {}
+        for k in (
+            "scene_type",
+            "exposure_status",
+            "recommended_preset",
+            "alternative_preset",
+            "mean_luma",
+            "dynamic_range",
+            "shadow_ratio",
+            "highlight_ratio",
+            "warmth",
+            "mean_saturation",
+            "sharpness_score",
+            "iso",
+        ):
+            if k in an and an[k] is not None:
+                v = an[k]
+                visual_analysis[k] = round(float(v), 4) if isinstance(v, float) else v
+
+        rec_dict = recipe if isinstance(recipe, dict) else {}
+        clean_recipe = {
+            "active_preset": str(rec_dict.get("active_preset") or "none"),
+            "preset_intensity": round(float(rec_dict.get("preset_intensity", 1.0)), 4),
+            "straighten_angle": round(float(rec_dict.get("straighten_angle", 0.0)), 3),
+            "adjustments": {
+                k: round(float(rec_dict[k]), 4)
+                for k in ADJUSTMENT_BOUNDS
+                if k in rec_dict and rec_dict[k] is not None
+            },
+            "geo_ops": list(rec_dict.get("geo_ops") or []),
+        }
+
+        thumb_rel = self._save_vlm_thumbnail(pref_id, preview_pil)
+        entry = {
+            "id": pref_id,
+            "timestamp": now.isoformat(timespec="seconds"),
+            "event": str(event or "version_saved"),
+            "source_name": os.path.basename(source_name) if source_name else "",
+            "version_name": str(version_name or ""),
+            "export_format": str(export_format or ""),
+            "custom_preset_id": str(custom_preset_id or ""),
+            "custom_preset_recipe": dict(custom_preset_recipe) if isinstance(custom_preset_recipe, dict) else None,
+            "visual_analysis": visual_analysis,
+            "recipe": clean_recipe,
+            "vlm_thumb": thumb_rel,
+        }
+
+        with _STORE_LOCK:
+            p = self.path
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with p.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        return pref_id
+
+    def load_all(self) -> list[dict[str, Any]]:
+        p = self.path
+        if not p.exists():
+            return []
+        with _STORE_LOCK:
+            out: list[dict[str, Any]] = []
+            for line in p.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                    if isinstance(obj, dict):
+                        out.append(obj)
+                except json.JSONDecodeError:
+                    continue
+            return out
+
+    def get_stats(self) -> dict[str, int]:
+        rows = self.load_all()
+        return {
+            "total": len(rows),
+            "exports": sum(1 for r in rows if r.get("event") == "exported"),
+            "versions": sum(1 for r in rows if r.get("event") == "version_saved"),
+            "custom_presets": sum(1 for r in rows if r.get("event") == "custom_preset"),
+            "with_thumbs": sum(1 for r in rows if r.get("vlm_thumb")),
+        }
+
+    def export_sft_examples(self) -> list[dict[str, Any]]:
+        """
+        Converts recorded user preferences (using built-in studio presets) into valid
+        ChatML V2 SFT training pairs grounded in the photo's visual analysis telemetry.
+        """
+        from src.processing.preset_engine import PRESET_DEFINITIONS, get_preset_metadata
+
+        out: list[dict[str, Any]] = []
+        for rec in self.load_all():
+            recipe = rec.get("recipe") if isinstance(rec.get("recipe"), dict) else {}
+            preset = str(recipe.get("active_preset") or "none")
+            if preset not in PRESET_DEFINITIONS or preset == "none":
+                continue
+            va = rec.get("visual_analysis") if isinstance(rec.get("visual_analysis"), dict) else {}
+            state = {
+                "active_preset": "none",
+                "preset_intensity": 1.0,
+                "iso": va.get("iso"),
+                "scene_type": va.get("scene_type", "Desconocida"),
+                "recommended_preset": va.get("recommended_preset", preset),
+                "analysis": va,
+            }
+            p_int = float(recipe.get("preset_intensity", 1.0))
+            adj_raw = recipe.get("adjustments") if isinstance(recipe.get("adjustments"), dict) else {}
+            adj = {k: None for k in ADJUSTMENT_BOUNDS}
+            for k, (lo, hi) in ADJUSTMENT_BOUNDS.items():
+                val = adj_raw.get(k)
+                if isinstance(val, (int, float)) and not isinstance(val, bool):
+                    # Only record non-neutral adjustments
+                    neutral = 1.0 if k in ("brightness", "contrast", "saturation") else 0.0
+                    if abs(float(val) - neutral) > 1e-3:
+                        adj[k] = round(max(lo, min(hi, float(val))), 2)
+
+            p_name = get_preset_metadata(preset)["name"]
+            payload = {
+                "reply": f"Aplico {p_name} al {int(round(p_int * 100))}% según tu estilo guardado.",
+                "action": "update",
+                "preset": preset,
+                "preset_intensity": round(max(0.0, min(1.0, p_int)), 2),
+                "adjustments": adj,
+                "geometry": empty_geometry(),
+                "save_preset_as": None,
+            }
+            scene_tag = va.get("scene_type") or "esta escena"
+            user_prompt = f"Aplica mi estilo preferido y el mejor preset para esta foto ({scene_tag})."
+            out.append(
+                {
+                    "messages": [
+                        {"role": "system", "content": build_system_prompt(state, user_message=user_prompt)},
+                        {"role": "user", "content": user_prompt},
+                        {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)},
+                    ],
+                    "meta": {
+                        "source": "user_preference",
+                        "pref_id": rec.get("id"),
+                        "event": rec.get("event"),
+                        "vlm_thumb": rec.get("vlm_thumb"),
+                    },
+                }
+            )
+        return out

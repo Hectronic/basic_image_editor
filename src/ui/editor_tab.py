@@ -49,8 +49,21 @@ class EditorTab(QWidget):
         logger.error(f"Failed to load image in EditorTab: {filepath}")
         return False
 
-    def save_image(self, filepath, progress_callback=None):
-        return self.model.save_image(filepath, progress_callback=progress_callback)
+    def save_image(
+        self,
+        filepath,
+        progress_callback=None,
+        format_key: str | None = None,
+        quality: int = 96,
+        lossless: bool = False,
+    ):
+        return self.model.save_image(
+            filepath,
+            jpeg_quality=quality,
+            format_key=format_key,
+            lossless=lossless,
+            progress_callback=progress_callback,
+        )
 
     def update_canvas(self):
         qt_img = self.model.get_qt_image()
@@ -122,8 +135,25 @@ class EditorTab(QWidget):
         )
         self.update_canvas()
 
-    def auto_straighten(self) -> float:
-        angle = self.model.auto_straighten()
+    def auto_straighten(self, axis_mode: str = "auto") -> float:
+        angle = self.model.auto_straighten(axis_mode=axis_mode)
+        self.update_canvas()
+        self.history_updated.emit()
+        return angle
+
+    def straighten_by_reference_line(
+        self,
+        p1: tuple[float, float],
+        p2: tuple[float, float],
+        axis: str = "horizontal",
+    ) -> tuple[float, str]:
+        new_angle, resolved_axis = self.model.straighten_by_reference_line(p1, p2, axis=axis)
+        self.update_canvas()
+        self.history_updated.emit()
+        return new_angle, resolved_axis
+
+    def reset_straighten(self) -> float:
+        angle = self.model.reset_straighten()
         self.update_canvas()
         self.history_updated.emit()
         return angle

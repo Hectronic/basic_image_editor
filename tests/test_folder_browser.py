@@ -167,6 +167,7 @@ def test_image_model_lightweight_recipe_export_and_restore(tmp_path):
     m1.set_reveal_params(ev=0.45, shadows=0.35, clarity=0.25, straighten_angle=1.5)
     m1.rotate(-90)
     m1.crop_normalized((0.1, 0.1, 0.9, 0.9))
+    m1.set_reveal_params(straighten_angle=0.8)
     s = Shape()
     s.type = "rect"
     m1.add_shape(s)
@@ -174,7 +175,7 @@ def test_image_model_lightweight_recipe_export_and_restore(tmp_path):
 
     full_recipe = m1.export_edit_recipe(include_geometry=True)
     dev_only_recipe = m1.export_edit_recipe(include_geometry=False)
-    assert "geo_ops" in full_recipe and len(full_recipe["geo_ops"]) == 2
+    assert "geo_ops" in full_recipe and [op["op"] for op in full_recipe["geo_ops"]] == ["straighten", "rotate", "crop"]
     assert "geo_ops" not in dev_only_recipe
 
     # Restore full recipe onto a freshly loaded model
@@ -184,12 +185,12 @@ def test_image_model_lightweight_recipe_export_and_restore(tmp_path):
     assert abs(m2.ev - 0.45) < 1e-4
     assert abs(m2.shadows - 0.35) < 1e-4
     assert abs(m2.clarity - 0.25) < 1e-4
-    assert abs(m2.straighten_angle - 1.5) < 1e-3
+    assert abs(m2.straighten_angle - 0.8) < 1e-3
     assert m2.active_preset == "electric_chroma_hd"
     assert abs(m2.preset_intensity - 0.80) < 1e-4
     assert m2.original_image.size == m1.original_image.size
     assert len(m2.shapes) == 1
-    assert len(m2._geo_ops) == 2
+    assert [op["op"] for op in m2._geo_ops] == ["straighten", "rotate", "crop"]
 
 
 def test_folder_catalog_model_virtualized_filtering_and_lru(qtbot, tmp_path):

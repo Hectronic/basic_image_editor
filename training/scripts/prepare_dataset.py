@@ -30,7 +30,7 @@ REPO_ROOT = TRAINING_ROOT.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from src.processing.chat_feedback_store import ChatFeedbackStore  # noqa: E402
+from src.processing.chat_feedback_store import ChatFeedbackStore, PreferenceDatasetStore  # noqa: E402
 from src.processing.llm_chat_agent import (  # noqa: E402
     ADJUSTMENT_BOUNDS,
     VALID_CROP_ASPECTS,
@@ -44,6 +44,7 @@ DATA_DIR = TRAINING_ROOT / "data"
 SEED_IN = DATA_DIR / "seed_examples.jsonl"
 SYNTH_IN = DATA_DIR / "generated_synthetic.jsonl"
 FEEDBACK_IN = DATA_DIR / "user_feedback.jsonl"
+PREFERENCES_IN = DATA_DIR / "user_preferences.jsonl"
 HOLDOUT_PATH = DATA_DIR / "test_holdout.jsonl"
 TRAIN_OUT = DATA_DIR / "train.jsonl"
 VALID_OUT = DATA_DIR / "valid.jsonl"
@@ -175,6 +176,7 @@ def prepare_splits(
     synth_path: Path = SYNTH_IN,
     holdout_path: Path = HOLDOUT_PATH,
     feedback_path: Path = FEEDBACK_IN,
+    preferences_path: Path = PREFERENCES_IN,
     train_out: Path = TRAIN_OUT,
     valid_out: Path = VALID_OUT,
     neg_review_out: Path = NEG_REVIEW_OUT,
@@ -202,6 +204,11 @@ def prepare_splits(
             with neg_review_out.open("w", encoding="utf-8") as fh:
                 for item in feedback_neg_rows:
                     fh.write(json.dumps(item, ensure_ascii=False) + "\n")
+
+    pref_candidates: list[dict] = []
+    if include_feedback and preferences_path.exists():
+        pref_store = PreferenceDatasetStore(preferences_path)
+        pref_candidates = pref_store.export_sft_examples()
 
     seen_keys: set[tuple[str, str]] = set()
     valid_rows: list[dict] = []
@@ -241,6 +248,7 @@ def prepare_splits(
 
     _ingest(raw_rows, is_feedback=False)
     _ingest(feedback_pos_candidates, is_feedback=True)
+    _ingest(pref_candidates, is_feedback=True)
 
     rng = random.Random(42)
     rng.shuffle(valid_rows)
