@@ -47,6 +47,9 @@ training/data/user_feedback.jsonl.tmp
 training/data/user_preferences.jsonl
 training/data/user_preferences.jsonl.tmp
 training/data/preference_thumbs/
+training/data/vlm_synth_thumbs/
+training/data/vlm_train.jsonl
+training/data/vlm_valid.jsonl
 *.gguf
 *.onnx
 *.safetensors

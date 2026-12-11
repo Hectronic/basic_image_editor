@@ -493,6 +493,7 @@ def test_custom_presets_and_llm_chat_agent(tmp_path, synthetic_rgb_float):
 
     models = list_embedded_qwen_models()
     assert models == [
+        "Lumen Visión (Multimodal 3B)",
         "Lumen Robusta (Máxima precisión)",
         "Lumen Ligera (Rápida y compacta)",
     ]

@@ -526,6 +526,7 @@ class RevealAssistantDock(QFrame):
         self.model_combo = QComboBox()
         self.model_combo.setToolTip(
             "Modelos Lumen fine-tuneados para revelado fotográfico, 100% en local (sin Ollama):\n"
+            "• Lumen Visión (3B): multimodal, ve directamente la imagen + texto (~2.5 GB)\n"
             "• Lumen Robusta: máxima precisión en multi-comando y geometría (~940 MB)\n"
             "• Lumen Ligera: rápida y compacta para equipos modestos (~380 MB)"
         )
@@ -1141,6 +1142,8 @@ class RevealAssistantDock(QFrame):
         meta_parts = []
         if model_tag:
             meta_parts.append(html.escape(str(model_tag)))
+        if result.get("used_vision"):
+            meta_parts.append("👁️ Visión")
         if isinstance(lat_ms, (int, float)):
             meta_parts.append(f"{lat_ms / 1000.0:.2f}s" if lat_ms >= 1000 else f"{int(lat_ms)}ms")
         meta_html = (

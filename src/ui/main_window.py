@@ -3099,6 +3099,9 @@ class ImageEditorApp(QMainWindow):
             return {}
         m = current.model
         analysis = m.analyze_current_image() or {}
+        from src.processing.llm_chat_agent import encode_image_for_vlm
+
+        img_src = m.display_image if m.display_image is not None else m.original_image
         return {
             "active_preset": m.active_preset,
             "preset_intensity": m.preset_intensity,
@@ -3120,6 +3123,7 @@ class ImageEditorApp(QMainWindow):
             "scene_type": analysis.get("scene_type", "Desconocida"),
             "recommended_preset": analysis.get("recommended_preset", "electric_chroma_hd"),
             "analysis": analysis,
+            "image_data_uri": encode_image_for_vlm(img_src, max_side=512),
         }
 
     def on_chat_command_executed(self, cmd: dict):
