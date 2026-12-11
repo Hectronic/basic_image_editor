@@ -30,3 +30,10 @@ The system SHALL allow saving, listing, switching, and deleting named non-destru
 #### Scenario: Save Two Non-Destructive Versions (Preset + Crop) and Switch Between Them
 - **WHEN** the user edits photo #1 with `kodachrome_64` and a 1:1 crop, saves version `"V1 · Kodachrome 1:1"`, then switches to `blancoynegro_platino_hd`, saves `"V2 · B&N"`, and clicks `"V1 · Kodachrome 1:1"`
 - **THEN** `.bie_versions.json` stores both lightweight recipes without creating JPG files, the filmstrip displays `★2`, and clicking `"V1 · Kodachrome 1:1"` restores the exact preset and 1:1 crop cleanly
+
+### Requirement: Automatic Non-Destructive Version Snapshot on Every Export
+The system SHALL automatically save a non-destructive version entry into `.bie_versions.json` (recording preset, reveal sliders, full chronological `_geo_ops` including baked straighten/crop/inpaint, `exported_to` filename, and `export_format`) upon every successful GUI export (`export_image_to_path(..., auto_save_version=True)` and `ExportOptionsDialog` with the auto-save toggle enabled by default), immediately refreshing the right-panel `Versiones Guardadas` list (with a `💾` export indicator) and filmstrip `★N` badge.
+
+#### Scenario: Exporting Automatically Saves a Reloadable Non-Destructive Version
+- **WHEN** the user edits a photo (preset + straighten + crop) and exports it to `AVIF` or `JPG`
+- **THEN** the export succeeds at native resolution AND a new version entry tagged with the exported filename and format is automatically persisted in `.bie_versions.json`, displayed in `Versiones Guardadas`, and reloads the exact edits cleanly later

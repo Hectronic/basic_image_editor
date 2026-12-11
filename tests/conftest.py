@@ -18,8 +18,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 
 @pytest.fixture(autouse=True)
 def isolate_custom_presets_path(tmp_path, monkeypatch):
-    """Prevents pytest from writing test custom presets or chat feedback logs into real user files."""
-    from src.processing import chat_feedback_store, preset_engine
+    """Prevents pytest from writing test custom presets, preset prefs, or chat feedback logs into real user files."""
+    from src.processing import chat_feedback_store, preset_engine, preset_recommender
 
     monkeypatch.setattr(
         preset_engine,
@@ -27,9 +27,24 @@ def isolate_custom_presets_path(tmp_path, monkeypatch):
         str(tmp_path / "test_custom_presets.json"),
     )
     monkeypatch.setattr(
+        preset_recommender,
+        "PRESET_PREFS_PATH",
+        str(tmp_path / "test_preset_prefs.json"),
+    )
+    monkeypatch.setattr(
         chat_feedback_store,
         "DEFAULT_FEEDBACK_LOG_PATH",
         str(tmp_path / "test_user_feedback.jsonl"),
+    )
+    monkeypatch.setattr(
+        chat_feedback_store,
+        "DEFAULT_PREFERENCES_LOG_PATH",
+        str(tmp_path / "test_user_preferences.jsonl"),
+    )
+    monkeypatch.setattr(
+        chat_feedback_store,
+        "DEFAULT_PREFERENCE_THUMBS_DIR",
+        str(tmp_path / "test_preference_thumbs"),
     )
 
 

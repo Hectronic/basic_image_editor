@@ -607,6 +607,8 @@ def test_interactive_history_jump_and_decluttered_ui(qtbot, tmp_path, synthetic_
 
     window.btn_toggle_classic.setChecked(True)
     assert window.classic_container.isVisible() is True
+    window.open_ai_chat()
+    assert window.assistant_dock.isVisible() is True
     window.assistant_dock.btn_toggle_details.setChecked(True)
     assert window.assistant_dock.details_container.isVisible() is True
 

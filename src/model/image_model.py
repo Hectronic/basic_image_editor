@@ -28,6 +28,10 @@ from src.processing.batch_developer import (
     detect_horizon_angle,
     rotate_and_crop_float,
 )
+from src.processing.straighten import (
+    compute_angle_from_reference_line,
+    detect_straighten_angle_detailed,
+)
 from src.processing.preset_engine import (
     NEUTRAL_SLIDER_VALUES,
     apply_preset,
@@ -45,6 +49,10 @@ from src.processing.reveal_assistant import (
 from src.processing.ai_inpainter import (
     inpaint_rgb_float,
     rasterize_normalized_strokes,
+)
+from src.processing.export_formats import (
+    resolve_format_from_path,
+    save_developed_image,
 )
 
 logger = logging.getLogger(__name__)
@@ -156,6 +164,7 @@ class ImageModel:
         self.dehaze = 0.0
         self.vibrance = 0.0
         self.straighten_angle = 0.0
+        self.last_straighten_info: dict = {}
 
         # Photographic Preset parameters & slider baseline (prevents double-application when sliders reflect preset values)
         self.active_preset = "none"
@@ -205,6 +214,7 @@ class ImageModel:
         self.dehaze = 0.0
         self.vibrance = 0.0
         self.straighten_angle = 0.0
+        self.last_straighten_info: dict = {}
         self.active_preset = "none"
         self.preset_intensity = 1.0
         self._preset_slider_baseline = dict(NEUTRAL_SLIDER_VALUES)
@@ -262,12 +272,11 @@ class ImageModel:
             print(f"Error loading image: {e}")
             return False
 
-    def render_full_resolution(self, progress_callback=None) -> Image.Image | None:
+    def render_full_resolution_float(self, progress_callback=None) -> tuple[np.ndarray, np.ndarray | None] | None:
         """
-        Renders the current non-destructive edit stack (geometric ops + v3.0 16-bit float32
-        RAW/reveal adjustments + ISO-aware preset + classic adjustments) at FULL native
-        sensor/source resolution (e.g. 24MP 6000x4000 for Sony .ARW files).
-        Optionally invokes `progress_callback(percent: int, stage: str)`.
+        Renders the current non-destructive edit stack at FULL native sensor/source resolution
+        and returns pure `(rgb_float32, alpha_float32 | None)` in `[0, 1]` without 8-bit
+        quantization — enabling true 16-bit TIFF/PNG export directly from the float32 motor.
         """
         if not self.original_image:
             return None
@@ -315,6 +324,12 @@ class ImageModel:
                         rgb_f = np.ascontiguousarray(np.flipud(rgb_f))
                         if alpha_f is not None:
                             alpha_f = np.ascontiguousarray(np.flipud(alpha_f))
+                elif kind == "straighten":
+                    ang = float(op.get("angle", 0.0))
+                    if abs(ang) > 1e-3:
+                        rgb_f = rotate_and_crop_float(rgb_f, angle_deg=ang)
+                        if alpha_f is not None:
+                            alpha_f = rotate_and_crop_float(alpha_f, angle_deg=ang)
                 elif kind == "crop":
                     x0n, y0n, x1n, y1n = op["box_norm"]
                     fh, fw = rgb_f.shape[:2]
@@ -378,6 +393,19 @@ class ImageModel:
             )
 
         _report(86, "Preparando imagen final...")
+        return rgb_f, alpha_f
+
+    def render_full_resolution(self, progress_callback=None) -> Image.Image | None:
+        """
+        Renders the current non-destructive edit stack (geometric ops + v3.0 16-bit float32
+        RAW/reveal adjustments + ISO-aware preset + classic adjustments) at FULL native
+        sensor/source resolution (e.g. 24MP 6000x4000 for Sony .ARW files).
+        Optionally invokes `progress_callback(percent: int, stage: str)`.
+        """
+        rendered = self.render_full_resolution_float(progress_callback=progress_callback)
+        if rendered is None:
+            return None
+        rgb_f, alpha_f = rendered
         out_pil = float_to_pil(rgb_f, alpha_f)
         del rgb_f, alpha_f
         gc.collect()
@@ -444,11 +472,14 @@ class ImageModel:
         filepath: str,
         full_resolution: bool = True,
         jpeg_quality: int = 96,
+        format_key: str | None = None,
+        lossless: bool = False,
         progress_callback=None,
     ) -> bool:
         """
-        Exports the developed image at full native resolution (default) with studio-grade
-        encoding (JPEG quality=96, 4:4:4 subsampling=0; lossless optimized PNG/TIFF).
+        Exports the developed image at full native resolution (default) in any supported
+        studio format (JPEG HD 4:4:4, PNG 8/16-bit, WebP lossy/lossless, AVIF, TIFF 8/16-bit,
+        JPEG 2000, PDF 300 DPI, BMP, TGA, QOI, GIF, ICO).
         Optionally invokes `progress_callback(percent: int, stage: str)`.
         """
         if not self.display_image:
@@ -463,45 +494,52 @@ class ImageModel:
 
         try:
             _report(2, "Iniciando exportación...")
-            final_img = (
-                self.render_full_resolution(progress_callback=progress_callback)
-                if full_resolution
-                else self.display_image.copy()
-            )
-            if final_img is None:
-                return False
+            fmt = resolve_format_from_path(filepath, explicit_format=format_key)
+            wants_true_16bit = fmt["key"] in ("tiff16", "png16") and not self.shapes
 
-            if self.shapes:
-                _report(89, "Renderizando anotaciones vectoriales...")
-                final_img = self._composite_shapes_on_pil(final_img)
-
-            ext = os.path.splitext(filepath)[1].lower()
-            if ext in (".jpg", ".jpeg"):
-                _report(93, f"Guardando JPG (Calidad {int(jpeg_quality)} · 4:4:4)...")
-                final_img.convert("RGB").save(
+            if full_resolution and wants_true_16bit:
+                rendered = self.render_full_resolution_float(progress_callback=progress_callback)
+                if rendered is None:
+                    return False
+                rgb_f, alpha_f = rendered
+                exported_size = save_developed_image(
                     filepath,
-                    format="JPEG",
+                    rgb_float=rgb_f,
+                    alpha_float=alpha_f,
+                    format_key=fmt["key"],
                     quality=int(jpeg_quality),
-                    subsampling=0,
-                    optimize=True,
+                    lossless=lossless,
+                    progress_callback=progress_callback,
                 )
-            elif ext == ".png":
-                _report(93, "Guardando PNG sin pérdida...")
-                final_img.save(filepath, format="PNG", optimize=True)
-            elif ext in (".tif", ".tiff"):
-                _report(93, "Guardando TIFF sin pérdida...")
-                final_img.convert("RGB").save(filepath, format="TIFF", compression="tiff_deflate")
-            elif ext == ".webp":
-                _report(93, "Guardando WebP...")
-                final_img.save(filepath, format="WEBP", quality=int(jpeg_quality))
+                del rgb_f, alpha_f
+                gc.collect()
             else:
-                _report(93, "Escribiendo archivo en disco...")
-                final_img.save(filepath)
+                final_img = (
+                    self.render_full_resolution(progress_callback=progress_callback)
+                    if full_resolution
+                    else self.display_image.copy()
+                )
+                if final_img is None:
+                    return False
 
-            self.last_exported_size = final_img.size
+                if self.shapes:
+                    _report(89, "Renderizando anotaciones vectoriales...")
+                    final_img = self._composite_shapes_on_pil(final_img)
+
+                exported_size = save_developed_image(
+                    filepath,
+                    pil_image=final_img,
+                    format_key=fmt["key"],
+                    quality=int(jpeg_quality),
+                    lossless=lossless,
+                    progress_callback=progress_callback,
+                )
+
+            self.last_exported_size = exported_size
             _report(100, "Exportación completada")
             logger.info(
-                f"Exported image to {filepath} (size={final_img.size}, full_res={full_resolution}, ISO={self.iso})"
+                f"Exported image to {filepath} (format={fmt['key']}, size={exported_size}, "
+                f"full_res={full_resolution}, ISO={self.iso})"
             )
             return True
         except Exception as e:
@@ -671,9 +709,36 @@ class ImageModel:
     def update_shape(self, shape):
         pass
 
+    def _bake_pending_straighten(self) -> bool:
+        """
+        Commits any active non-destructive `self.straighten_angle` into `self.original_image`
+        and `self._geo_ops` BEFORE a subsequent coordinate-dependent geometric op (crop,
+        smart-crop, rotate, flip, AI erase).
+
+        Why this matters: when `straighten_angle != 0`, `display_image` has already been
+        rotated and auto-inscribed-cropped by `rotate_and_crop_float` (shrinking its height
+        and width). Baking the straighten step first guarantees 1:1 coordinate fidelity
+        between what the user frames on the canvas, the post-crop preview, saved versions,
+        and 24MP full-resolution export — eliminating upward/leftward crop shifts and
+        preventing double-rotation.
+        """
+        if not self.original_image or abs(self.straighten_angle) <= 1e-3:
+            return False
+        ang = float(self.straighten_angle)
+        rgb_f, alpha_f = self._ensure_base_float_cached()
+        baked_rgb = rotate_and_crop_float(rgb_f, angle_deg=ang)
+        baked_alpha = rotate_and_crop_float(alpha_f, angle_deg=ang) if alpha_f is not None else None
+        self.original_image = float_to_pil(baked_rgb, baked_alpha)
+        self.preview_image = self.original_image
+        self._geo_ops.append({"op": "straighten", "angle": ang})
+        self.straighten_angle = 0.0
+        self._invalidate_caches()
+        return True
+
     def rotate(self, angle):
         """Rotate the geometric image using lossless 90° transpose or bicubic/Lanczos4 resampling."""
         if self.original_image:
+            self._bake_pending_straighten()
             self.original_image = _rotate_pil_hq(self.original_image, angle)
             self._geo_ops.append({"op": "rotate", "angle": float(angle)})
             self.preview_image = self.original_image
@@ -684,6 +749,7 @@ class ImageModel:
     def flip(self, horizontal=True):
         """Flip the geometric image (commits the change to base & full-res op log)."""
         if self.original_image:
+            self._bake_pending_straighten()
             direction = "Horizontal" if horizontal else "Vertical"
             method = Image.Transpose.FLIP_LEFT_RIGHT if horizontal else Image.Transpose.FLIP_TOP_BOTTOM
             self.original_image = self.original_image.transpose(method)
@@ -695,32 +761,38 @@ class ImageModel:
 
     def crop(self, rect, scale_factor, offset_x, offset_y):
         """
-        Crop the image based on the selection rectangle from the UI, recording normalized
-        coordinates so full-resolution export applies the exact same crop at native 24MP.
+        Crop the image based on the selection rectangle from the UI, recording exact
+        normalized coordinates so full-resolution export applies the identical crop at 24MP.
+        Bakes any active straighten angle into `_geo_ops` first so the crop matches the
+        displayed straightened image pixel-for-pixel without shifting or double-rotating.
         """
         if self.original_image:
-            x = int((rect.x() - offset_x) / scale_factor)
-            y = int((rect.y() - offset_y) / scale_factor)
-            w = int(rect.width() / scale_factor)
-            h = int(rect.height() / scale_factor)
-
+            self._bake_pending_straighten()
             img_w, img_h = self.original_image.size
-            x = max(0, x)
-            y = max(0, y)
-            w = min(w, img_w - x)
-            h = min(h, img_h - y)
+            sf = max(1e-6, float(scale_factor))
+            x0_f = (float(rect.x()) - float(offset_x)) / sf
+            y0_f = (float(rect.y()) - float(offset_y)) / sf
+            x1_f = (float(rect.x()) + float(rect.width()) - float(offset_x)) / sf
+            y1_f = (float(rect.y()) + float(rect.height()) - float(offset_y)) / sf
 
+            x0n = max(0.0, min(1.0, x0_f / float(img_w)))
+            y0n = max(0.0, min(1.0, y0_f / float(img_h)))
+            x1n = max(x0n, min(1.0, x1_f / float(img_w)))
+            y1n = max(y0n, min(1.0, y1_f / float(img_h)))
+
+            x0 = max(0, min(img_w - 1, int(round(x0n * img_w))))
+            y0 = max(0, min(img_h - 1, int(round(y0n * img_h))))
+            x1 = max(x0, min(img_w, int(round(x1n * img_w))))
+            y1 = max(y0, min(img_h, int(round(y1n * img_h))))
+
+            w = x1 - x0
+            h = y1 - y0
             if w > 0 and h > 0:
-                box = (x, y, x + w, y + h)
+                box = (x0, y0, x1, y1)
                 self._geo_ops.append(
                     {
                         "op": "crop",
-                        "box_norm": (
-                            x / float(img_w),
-                            y / float(img_h),
-                            (x + w) / float(img_w),
-                            (y + h) / float(img_h),
-                        ),
+                        "box_norm": (x0n, y0n, x1n, y1n),
                     }
                 )
                 self.original_image = self.original_image.crop(box)
@@ -774,16 +846,60 @@ class ImageModel:
             self.straighten_angle = float(np.clip(float(straighten_angle), -15.0, 15.0))
         self._update_display_image()
 
-    def auto_straighten(self) -> float:
-        """Detects horizon tilt via Hough lines and applies non-destructive Lanczos4 straightening."""
+    def auto_straighten(self, axis_mode: str = "auto", max_angle: float = 12.0) -> float:
+        """
+        Detects horizon / vertical architectural tilt via sub-pixel LSD + adaptive Hough
+        consensus (with perspective keystoning compensation) and applies non-destructive
+        Lanczos4 straightening. Stores rich detection metadata in `self.last_straighten_info`.
+        """
         rgb_f = self.get_base_float_rgb()
         if rgb_f is None:
+            self.last_straighten_info = {}
             return 0.0
-        angle = detect_horizon_angle(rgb_f, max_angle=6.0)
-        self.straighten_angle = float(angle)
+        info = detect_straighten_angle_detailed(rgb_f, max_angle=max_angle, axis_mode=axis_mode)
+        self.last_straighten_info = dict(info)
+        angle = float(np.clip(float(info.get("angle", 0.0)), -15.0, 15.0))
+        self.straighten_angle = angle
         self._update_display_image()
-        self.push_state(f"Auto-Enderezar ({angle:+.1f}°)")
-        return float(angle)
+        axis_tag = {
+            "horizontal": "horiz.",
+            "vertical": "vert.",
+            "both": "H+V",
+        }.get(info.get("axis", "none"), "")
+        suffix = f" · {axis_tag}" if axis_tag else ""
+        self.push_state(f"Auto-Enderezar ({angle:+.1f}°{suffix})")
+        return angle
+
+    def straighten_by_reference_line(
+        self,
+        p1: tuple[float, float],
+        p2: tuple[float, float],
+        axis: str = "horizontal",
+    ) -> tuple[float, str]:
+        """
+        Aligns the image non-destructively so that the user-drawn segment `p1 -> p2`
+        (in current displayed image coordinates) becomes strictly horizontal or vertical.
+        Accumulates cleanly with any existing `self.straighten_angle`.
+        Returns `(new_total_angle, resolved_axis)`.
+        """
+        delta_deg, resolved_axis = compute_angle_from_reference_line(p1, p2, axis=axis)
+        if abs(delta_deg) < 0.05:
+            return float(self.straighten_angle), resolved_axis
+        new_angle = round(float(np.clip(self.straighten_angle + delta_deg, -15.0, 15.0)), 2)
+        self.straighten_angle = new_angle
+        self._update_display_image()
+        axis_name = "Horizontal" if resolved_axis == "horizontal" else "Vertical"
+        self.push_state(f"Enderezar {axis_name} ({new_angle:+.1f}°)")
+        return new_angle, resolved_axis
+
+    def reset_straighten(self) -> float:
+        """Resets fine straightening angle back to 0.0° non-destructively."""
+        if abs(self.straighten_angle) < 1e-3:
+            return 0.0
+        self.straighten_angle = 0.0
+        self._update_display_image()
+        self.push_state("Enderezado Restablecido (0.0°)")
+        return 0.0
 
     def set_preset(
         self,
@@ -906,6 +1022,15 @@ class ImageModel:
     def get_base_float_rgb(self) -> np.ndarray | None:
         """Returns the current geometric base image as cached float32 RGB in [0, 1]."""
         rgb_f, _ = self._ensure_base_float_cached()
+        return rgb_f
+
+    def get_displayed_base_float_rgb(self) -> np.ndarray | None:
+        """Returns the current base image in the exact straightened frame displayed on the canvas."""
+        rgb_f = self.get_base_float_rgb()
+        if rgb_f is None:
+            return None
+        if abs(self.straighten_angle) > 1e-3:
+            return rotate_and_crop_float(rgb_f, angle_deg=self.straighten_angle)
         return rgb_f
 
     def _get_developed_rgb(self) -> np.ndarray:
@@ -1071,6 +1196,9 @@ class ImageModel:
 
     def smart_crop_aspect(self, aspect_ratio: str = "1:1", push_history: bool = True) -> bool:
         """Crops the image to an optimal saliency-guided aspect ratio (preserving full-res export crop)."""
+        if self.original_image is None:
+            return False
+        self._bake_pending_straighten()
         rgb_f = self.get_base_float_rgb()
         if rgb_f is None or self.original_image is None:
             return False
@@ -1104,6 +1232,7 @@ class ImageModel:
         x1, y1, x2, y2 = [float(np.clip(float(v), 0.0, 1.0)) for v in box_norm]
         if x2 - x1 < 0.10 or y2 - y1 < 0.10:
             return False
+        self._bake_pending_straighten()
         img_w, img_h = self.original_image.size
         px1 = int(round(x1 * img_w))
         py1 = int(round(y1 * img_h))
@@ -1154,6 +1283,11 @@ class ImageModel:
         rgb_f, alpha = self._ensure_base_float_cached()
         rgb_copy = rgb_f.copy()
         alpha_copy = alpha.copy() if alpha is not None else None
+        if abs(self.straighten_angle) > 1e-3:
+            ang = float(self.straighten_angle)
+            rgb_copy = rotate_and_crop_float(rgb_copy, angle_deg=ang)
+            if alpha_copy is not None:
+                alpha_copy = rotate_and_crop_float(alpha_copy, angle_deg=ang)
         h, w = rgb_copy.shape[:2]
         mask_u8 = rasterize_normalized_strokes(w, h, strokes)
         if not np.any(mask_u8 > 0):
@@ -1175,6 +1309,9 @@ class ImageModel:
         """Applies a computed AI inpaint image to the model, records `_geo_ops`, and pushes history."""
         if inpainted_pil is None or not strokes:
             return False
+        if abs(self.straighten_angle) > 1e-3:
+            self._geo_ops.append({"op": "straighten", "angle": float(self.straighten_angle)})
+            self.straighten_angle = 0.0
         self.original_image = inpainted_pil.convert("RGBA")
         self._geo_ops.append({"op": "ai_inpaint", "strokes": [dict(s) for s in strokes]})
         self.preview_image = self.original_image
@@ -1305,6 +1442,15 @@ class ImageModel:
                     method = Image.Transpose.FLIP_LEFT_RIGHT if horiz else Image.Transpose.FLIP_TOP_BOTTOM
                     self.original_image = self.original_image.transpose(method)
                     self._geo_ops.append({"op": "flip", "horizontal": horiz})
+                elif kind == "straighten":
+                    ang = float(op.get("angle", 0.0))
+                    if abs(ang) > 1e-3:
+                        self._invalidate_caches()
+                        rgb_f, alpha = self._ensure_base_float_cached()
+                        baked_rgb = rotate_and_crop_float(rgb_f, angle_deg=ang)
+                        baked_alpha = rotate_and_crop_float(alpha, angle_deg=ang) if alpha is not None else None
+                        self.original_image = float_to_pil(baked_rgb, baked_alpha)
+                        self._geo_ops.append({"op": "straighten", "angle": ang})
                 elif kind == "crop" and op.get("box_norm"):
                     x0n, y0n, x1n, y1n = op["box_norm"]
                     img_w, img_h = self.original_image.size

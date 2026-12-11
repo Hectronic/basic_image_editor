@@ -21,7 +21,12 @@ from src.processing.batch_developer import (
     redevelop_crops_from_raw,
     resolve_photo_files,
 )
-from src.processing.preset_engine import PRESET_DEFINITIONS
+from src.processing.preset_engine import (
+    PRESET_CATEGORY_ICONS,
+    PRESET_DEFINITIONS,
+    get_preset_variants,
+    get_presets_by_category,
+)
 
 CLI_SUBCOMMANDS = ("presets", "reveal", "plan", "redevelop-crops")
 
@@ -54,9 +59,14 @@ def build_parser() -> argparse.ArgumentParser:
     # ------------------------------------------------------------------
     # 1. presets
     # ------------------------------------------------------------------
-    subparsers.add_parser(
+    p_presets = subparsers.add_parser(
         "presets",
-        help="Lista todos los presets fotográficos disponibles (curados y personalizados).",
+        help="Lista todos los presets y subvariantes fotográficos disponibles (curados y personalizados).",
+    )
+    p_presets.add_argument(
+        "--variants",
+        action="store_true",
+        help="Mostrar todas las subvariantes individuales (144+ presets).",
     )
 
     # ------------------------------------------------------------------
@@ -145,7 +155,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_rev.add_argument("--denoise", type=float, default=None, help="Forzar Reducción de Ruido (0.0 a 1.0).")
     p_rev.add_argument("--sharpen", type=float, default=None, help="Forzar Nitidez HD (0.0 a 1.0).")
 
-    p_rev.add_argument("--quality", type=int, default=96, help="Calidad JPEG 4:4:4 (default: 96).")
+    p_rev.add_argument(
+        "--format",
+        dest="output_format",
+        default="jpeg",
+        help="Formato de salida: jpg, png, png16, webp, webp_lossless, avif, tiff, tiff16, jp2, pdf, bmp, tga, qoi, gif, ico (default: jpg).",
+    )
+    p_rev.add_argument("--quality", type=int, default=96, help="Calidad para formatos con compresión (JPEG/WebP/AVIF/JP2/PDF, default: 96).")
     p_rev.add_argument("--workers", type=int, default=3, help="Procesos en paralelo (default: 3, recomendado <= 3 para 24MP).")
     p_rev.add_argument("--skip-existing", action="store_true", help="No sobrescribir JPGs que ya existan en destino.")
     p_rev.add_argument("--dry-run", action="store_true", help="Listar las fotos que se revelarían sin escribir archivos.")
@@ -181,14 +197,32 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _cmd_presets() -> int:
-    print("\n=== Presets Fotográficos Disponibles (v3.0 16-bit Float32) ===")
-    for pid, meta in PRESET_DEFINITIONS.items():
-        badge = meta.get("badge", "")
-        cat = meta.get("category", "")
-        print(f"  - {pid:26s} | {meta['name']} [{cat}] {badge}")
-        print(f"      {meta['description']}")
-    print("\nAtajos admitidos en --presets: auto, all, none")
+def _cmd_presets(show_variants: bool = False) -> int:
+    grouped = get_presets_by_category(include_base=True, include_variants=show_variants)
+    total_all = sum(1 for pid in PRESET_DEFINITIONS if pid != "none")
+    master_count = sum(1 for pid, m in PRESET_DEFINITIONS.items() if pid != "none" and not m.get("is_variant"))
+    print(
+        f"\n=== Filtros y Presets Fotográficos Disponibles ({master_count} familias · {total_all} con subvariantes · v3.1 16-bit Float32) ==="
+    )
+    for cat, items in grouped.items():
+        if not items:
+            continue
+        icon = PRESET_CATEGORY_ICONS.get(cat, "•")
+        print(f"\n  [{icon} {cat}] ({len(items)})")
+        for meta in items:
+            pid = meta["id"]
+            badge = meta.get("badge", "")
+            prefix = "      ↳ " if meta.get("is_variant") else "    - "
+            print(f"{prefix}{pid:34s} | {meta['name']}  ({badge})")
+            if not show_variants and pid != "none":
+                variants = [v["id"] for v in get_preset_variants(pid) if v.get("is_variant")]
+                if variants:
+                    print(f"        Subvariantes: {', '.join(variants)}")
+            else:
+                print(f"        {meta['description']}")
+    if not show_variants:
+        print("\nUsa `./reveal.sh presets --variants` para ver el listado completo con descripciones.")
+    print("Atajos admitidos en --presets: auto, all, none")
     return 0
 
 
@@ -242,6 +276,7 @@ def _cmd_reveal(args: argparse.Namespace) -> int:
         include_contact_sheet=args.include_contact_sheet,
         copy_raws=args.copy_raws,
         quality=args.quality,
+        output_format=args.output_format,
         workers=args.workers,
         force=not args.skip_existing,
         dry_run=args.dry_run,
@@ -254,8 +289,9 @@ def _cmd_reveal(args: argparse.Namespace) -> int:
 
     ok_cnt = sum(1 for r in results if r["status"] in ("OK", "DRY_OK"))
     err_cnt = sum(1 for r in results if r["status"] == "ERROR")
-    jpg_cnt = sum(len(r.get("saved", [])) for r in results)
-    print(f"\nCompletado: {ok_cnt}/{len(results)} fotos ({jpg_cnt} JPGs) -> {os.path.abspath(out_dir)}")
+    out_cnt = sum(len(r.get("saved", [])) for r in results)
+    fmt_lbl = str(args.output_format or "jpg").upper()
+    print(f"\nCompletado: {ok_cnt}/{len(results)} fotos ({out_cnt} archivos {fmt_lbl}) -> {os.path.abspath(out_dir)}")
     if err_cnt:
         print(f"Errores: {err_cnt}", file=sys.stderr)
         return 2
@@ -316,7 +352,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "presets":
-        return _cmd_presets()
+        return _cmd_presets(show_variants=bool(getattr(args, "variants", False)))
     if args.command == "reveal":
         return _cmd_reveal(args)
     if args.command == "plan":

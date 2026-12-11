@@ -6,12 +6,12 @@ Defines the 100% embedded in-process **Lumen** fine-tuned conversational AI assi
 
 ## Requirements
 
-### Requirement: 100% Embedded In-Process Lumen Fine-Tuned Photo Editing & On-Demand GGUF Auto-Download
-The system SHALL provide a first-class embedded chat panel (`💬 Lumen IA Local`) in `RevealAssistantDock` accessible from the main toolbar (`💬 Chat IA`, `Ctrl+Shift+I`), exposing **exclusively** the two curated fine-tuned Lumen models in the UI selector — **`Lumen Robusta (Máxima precisión)`** (`models/lumen-robusta.gguf`) and **`Lumen Ligera (Rápida y compacta)`** (`models/lumen-ligera.gguf`, excluded from Git; seamlessly recognizing legacy `qwen2.5-1.5b-photo-v2.gguf` / `qwen2.5-0.5b-photo-v2.gguf` files if already on disk) — executed directly in-process via `llama_cpp.Llama` inside a background `QThread` (`LLMChatWorker`), auto-selecting `Lumen Robusta` when installed locally (falling back to `Lumen Ligera` when only Ligera is present or for fast initial auto-download) without exposing unfinetuned base models or requiring Ollama, displaying live local engine status, quick-prompt chips, applied-change badges, and optional JSON payload inspection.
+### Requirement: Floating Interactive Character Companion ("Lumen") & Local Qwen AI Chat Overlay
+The system SHALL present the local AI assistant as a **floating, animated, draggable studio character** (`FloatingAssistantMascot`) anchored by default in the bottom-right corner of the main window (`ImageEditorApp`, keeping the left dock exclusively for presets). Clicking the character (or pressing `Ctrl+Shift+I` / `🤖 IA ▸ 💬 Chat IA`) SHALL toggle the floating dark-studio chat overlay (`RevealAssistantDock`) cleanly beside/above the character; dragging the character (or chat header) SHALL reposition it anywhere inside the window while remembering its relative placement on resize; double-clicking or right-clicking SHALL offer quick actions and snap back to the bottom-right corner. Inside the chat, the user SHALL interact with the active session (developing, applying/altering/suggesting from 144+ presets, straightening, cropping, rotating, and undoing) using **exclusively** the two curated fine-tuned Lumen models — **`Lumen Robusta (Máxima precisión)`** (`models/lumen-robusta.gguf`) and **`Lumen Ligera (Rápida y compacta)`** (`models/lumen-ligera.gguf`, excluded from Git; recognizing legacy `qwen2.5-*-photo-v2.gguf` files) — executed directly in-process via `llama_cpp.Llama` inside a background `QThread` (`LLMChatWorker`) with no Ollama required.
 
-#### Scenario: Open and Focus Local Chat from Main Toolbar
-- **WHEN** the user clicks `💬 Chat IA` in the main toolbar (or presses `Ctrl+Shift+I`)
-- **THEN** `RevealAssistantDock` is displayed and raised above tabified docks with keyboard focus placed in `chat_input`
+#### Scenario: Open and Focus Floating Chat from Character or Main Toolbar
+- **WHEN** the user clicks the floating Lumen character in the bottom-right corner (or clicks `💬 Chat IA` / presses `Ctrl+Shift+I`)
+- **THEN** `RevealAssistantDock` opens as a floating overlay anchored beside the character with keyboard focus placed in `chat_input`, and dragging the character moves it anywhere inside the window while double-clicking snaps it back to the bottom-right corner
 
 #### Scenario: Expose Only Curated Fine-Tuned Lumen Models (Robusta & Ligera)
 - **WHEN** `RevealAssistantDock` initializes (even if legacy or unfinetuned `.gguf` files exist in `models/`)
@@ -47,6 +47,17 @@ The agent SHALL respond exclusively with a valid JSON object containing `reply`,
 #### Scenario: Self-Contained Fallback Resilience
 - **WHEN** the user sends a chat command while offline and before a GGUF file is present
 - **THEN** `query_qwen_agent` automatically uses the built-in deterministic NLU engine (`parse_natural_language_fallback`) and executes the requested preset, adjustment, and geometry commands without error
+
+### Requirement: AI Preset Intelligence — Apply Best, User-Guided Selection, Alteration & 1-Click Suggestions
+The system SHALL equip `llm_chat_agent` and `RevealAssistantDock` with RAG-backed candidate retrieval (`src/processing/preset_recommender.py`) across all 144+ presets and subvariants so that Lumen and the local NLU can (1) select and apply the single best preset for the current photo's histogram/scene/ISO, (2) select and apply a user-guided preset/subvariant from natural-language mood/style descriptions (e.g. `"algo analógico cálido y mate para retrato"`), (3) alter existing presets via subvariant switching or parametric slider deltas (with optional `save_preset_as`), and (4) suggest existing presets in `suggested_presets` (without modifying the photo when the user asks only for recommendations) rendered as 1-click clickable chips and inline links in `RevealAssistantDock`.
+
+#### Scenario: Apply Best Preset or Guided Mood Preset with Runner-Up Chips
+- **WHEN** the user asks `"Aplica el mejor preset para esta foto"` or `"Pon algo analógico cálido y mate para retrato"`
+- **THEN** the agent selects and applies the highest-ranked matching preset/subvariant (e.g. `kodak_portra_400__mate`), synchronizes right-panel sliders and recents, and displays up to 3 alternative presets as 1-click clickable suggestion chips in `RevealAssistantDock`
+
+#### Scenario: Suggest Existing Presets Without Destructive Edits
+- **WHEN** the user asks `"Sugiéreme presets en blanco y negro para esta foto"`
+- **THEN** the agent performs zero destructive edits (`preset = None`, `adjustments = {}`), returns up to 4 ranked existing B&W presets/subvariants in `suggested_presets`, and renders clickable 1-click buttons in `RevealAssistantDock` allowing the user to test any suggestion immediately
 
 ### Requirement: Portable V2 Fine-Tuning Dataset & Validation Pipeline
 The `training/` pipeline SHALL generate and strictly validate an improved V2 synthetic ChatML JSONL dataset (`>= 1,000` unique train+valid records and `>= 50` disjoint holdout cases) grounded in `build_system_prompt()`, covering all curated presets, all 13 studio adjustments, all V2 geometry operations, combined multi-command recipes, multi-turn refinements, and hard-negative zero-edit cases, guaranteeing zero validation errors and zero overlap between `train.jsonl`/`valid.jsonl` and `test_holdout.jsonl`.

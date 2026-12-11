@@ -44,6 +44,9 @@ training/.venv-mlx/
 training/.tools/
 training/data/user_feedback.jsonl
 training/data/user_feedback.jsonl.tmp
+training/data/user_preferences.jsonl
+training/data/user_preferences.jsonl.tmp
+training/data/preference_thumbs/
 *.gguf
 *.onnx
 *.safetensors

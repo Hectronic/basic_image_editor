@@ -65,6 +65,10 @@ def sanitize_recipe_for_json(recipe: dict[str, Any]) -> dict[str, Any]:
         kind = op.get("op")
         if kind == "rotate":
             clean_geo.append({"op": "rotate", "angle": float(op.get("angle", 0.0))})
+        elif kind == "straighten":
+            ang = round(float(op.get("angle", 0.0)), 4)
+            if abs(ang) > 1e-3:
+                clean_geo.append({"op": "straighten", "angle": ang})
         elif kind == "flip":
             clean_geo.append({"op": "flip", "horizontal": bool(op.get("horizontal", True))})
         elif kind == "crop" and op.get("box_norm") and len(op["box_norm"]) == 4:
@@ -129,8 +133,14 @@ def summarize_version_recipe(recipe: dict[str, Any]) -> str:
     if abs(ev) > 1e-3:
         parts.append(f"EV {ev:+.2f}")
     ang = float(recipe.get("straighten_angle", 0.0))
-    if abs(ang) > 1e-2:
-        parts.append(f"{ang:+.1f}°")
+    baked_ang = sum(
+        float(op.get("angle", 0.0))
+        for op in geo_ops
+        if isinstance(op, dict) and op.get("op") == "straighten"
+    )
+    total_ang = ang + baked_ang
+    if abs(total_ang) > 1e-2:
+        parts.append(f"{total_ang:+.1f}°")
 
     return " · ".join(parts) if parts else "Original / Base"
 
@@ -203,6 +213,8 @@ class PhotoVersionStore:
         photo_path: str,
         name: str,
         recipe: dict[str, Any],
+        exported_to: str | None = None,
+        export_format: str | None = None,
     ) -> dict[str, Any]:
         """Saves a new named non-destructive version for `photo_path` and returns the created entry."""
         if not photo_path:
@@ -214,13 +226,17 @@ class PhotoVersionStore:
 
         clean_recipe = sanitize_recipe_for_json(recipe)
         clean_name = (name or "").strip() or f"Versión {len(versions) + 1}"
-        entry = {
+        entry: dict[str, Any] = {
             "id": uuid.uuid4().hex[:10],
             "name": clean_name,
             "summary": summarize_version_recipe(clean_recipe),
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "recipe": clean_recipe,
         }
+        if exported_to:
+            entry["exported_to"] = os.path.basename(str(exported_to))
+        if export_format:
+            entry["export_format"] = str(export_format)
         versions.append(entry)
         data["photos"][key] = versions
         self._write_folder_data(sidecar, data)

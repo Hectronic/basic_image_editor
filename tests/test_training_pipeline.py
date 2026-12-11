@@ -558,3 +558,92 @@ def test_gui_chat_auto_logging_and_rating_controls(qtbot, tmp_path):
     dock.clear_chat_history()
     assert dock.feedback_store.get_stats()["total"] == 1
 
+
+def test_visual_telemetry_prompt_and_preference_capture_on_version_export_and_custom_preset(tmp_path):
+    """
+    Verifies:
+    1. `build_system_prompt()` injects compact `visual_profile` telemetry from `analysis`.
+    2. Saving a version, exporting a photo, and creating a custom preset automatically log
+       structured training preferences (`user_preferences.jsonl`) + 384px VLM thumbnails.
+    3. `PreferenceDatasetStore.export_sft_examples()` produces valid V2 ChatML training records.
+    """
+    from PyQt6.QtWidgets import QApplication
+    from PIL import Image
+    import numpy as np
+    from src.processing.llm_chat_agent import build_system_prompt
+    from src.ui.main_window import ImageEditorApp
+
+    app = QApplication.instance() or QApplication([])
+
+    # 1. Visual telemetry in build_system_prompt
+    prompt = build_system_prompt(
+        {
+            "active_preset": "none",
+            "scene_type": "Atardecer / Hora Dorada",
+            "recommended_preset": "hora_dorada_cine",
+            "analysis": {
+                "exposure_status": "Equilibrada",
+                "mean_luma": 0.44,
+                "dynamic_range": 0.72,
+                "shadow_ratio": 0.18,
+                "highlight_ratio": 0.06,
+                "warmth": 0.24,
+                "mean_saturation": 0.51,
+                "sharpness_score": 142.0,
+            },
+        }
+    )
+    assert "visual_profile" in prompt
+    assert '"warmth":0.24' in prompt
+
+    # 2. GUI version save + export + custom preset automatically record training preferences & thumbs
+    sample = tmp_path / "golden_hour.png"
+    arr = np.full((320, 480, 3), (180, 130, 80), dtype=np.uint8)
+    Image.fromarray(arr).save(sample)
+
+    win = ImageEditorApp()
+    try:
+        win.show()
+        tab = win.create_editor_tab(str(sample))
+        assert tab is not None
+        app.processEvents()
+
+        tab.apply_preset("hora_dorada_cine", intensity=0.85, push_history=True)
+        ver = win.save_current_photo_version("Atardecer Calido")
+        assert ver is not None
+
+        out_jpg = tmp_path / "golden_out.jpg"
+        assert win.export_image_to_path(tab, str(out_jpg), show_completion_popup=False)
+
+        # Simulate custom preset creation via chat command
+        win.on_chat_command_executed(
+            {
+                "action": "update",
+                "preset": "kodak_portra_400",
+                "preset_intensity": 0.9,
+                "adjustments": {"ev": 0.2},
+                "geometry": {},
+                "save_preset_as": "Mi Estilo Dorado",
+            }
+        )
+
+        stats = win.preference_store.get_stats()
+        assert stats["total"] == 3
+        assert stats["versions"] == 1
+        assert stats["exports"] == 1
+        assert stats["custom_presets"] == 1
+        assert stats["with_thumbs"] == 3
+
+        rows = win.preference_store.load_all()
+        assert all(r["visual_analysis"].get("mean_luma") is not None for r in rows)
+        for r in rows:
+            thumb_name = os.path.basename(r["vlm_thumb"])
+            assert (win.preference_store.thumbs_dir / thumb_name).exists()
+
+        sft = win.preference_store.export_sft_examples()
+        assert len(sft) >= 2
+        assert "visual_profile" in sft[0]["messages"][0]["content"]
+    finally:
+        win.folder_dock.shutdown()
+        win.close()
+

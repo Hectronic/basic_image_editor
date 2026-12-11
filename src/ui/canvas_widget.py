@@ -10,9 +10,10 @@ the Free Software Foundation, either version 3 of the License, or
 
 from PyQt6.QtWidgets import QWidget, QSizePolicy, QInputDialog
 from PyQt6.QtGui import QPainter, QPen, QColor, QCursor, QFont, QImage, QPolygonF
-from PyQt6.QtCore import Qt, QRect, QPoint, QRectF, QPointF, QSize, QSizeF
+from PyQt6.QtCore import Qt, QRect, QPoint, QRectF, QPointF, QSize, QSizeF, QTimer
 
 from src.model.shapes import LineShape, RectShape, EllipseShape, ArrowShape, TextShape, PenShape
+from src.processing.straighten import compute_angle_from_reference_line
 
 class CanvasWidget(QWidget):
     """
@@ -28,7 +29,8 @@ class CanvasWidget(QWidget):
         self.zoom_factor = 1.0
         self.pan_offset = QPoint(0, 0)
         
-        # Modes: 'NONE', 'CROP', 'AI_ERASE', 'SELECT_SHAPE', 'DRAW_LINE', 'DRAW_RECT', 'DRAW_ELLIPSE', 'DRAW_ARROW', 'DRAW_TEXT'
+        # Modes: 'NONE', 'CROP', 'AI_ERASE', 'STRAIGHTEN_H', 'STRAIGHTEN_V', 'STRAIGHTEN_AUTO',
+        #        'SELECT_SHAPE', 'DRAW_LINE', 'DRAW_RECT', 'DRAW_ELLIPSE', 'DRAW_ARROW', 'DRAW_TEXT'
         self.mode = 'NONE'
         
         # Tools Properties
@@ -49,6 +51,14 @@ class CanvasWidget(QWidget):
         self.guide_mode: str = "thirds"
         self.show_center_lines: bool = True
         self.straighten_guide_active: bool = False
+
+        # Interactive Reference-Line Straighten State (Horizontal / Vertical / Auto Axis)
+        self._straighten_p1_img: QPointF | None = None
+        self._straighten_p2_img: QPointF | None = None
+        self._detected_straighten_lines: list[tuple[float, float, float, float]] = []
+        self._detected_lines_timer = QTimer(self)
+        self._detected_lines_timer.setSingleShot(True)
+        self._detected_lines_timer.timeout.connect(self._clear_detected_straighten_lines)
 
         # AI Context-Aware Erase Mask State (resolution-independent normalized coordinates)
         self.ai_erase_tool = "brush"  # "brush" | "rect"
@@ -82,8 +92,14 @@ class CanvasWidget(QWidget):
         self.ai_erase_mask_changed = None   # callback(stroke_count: int)
         self.ai_erase_brush_changed = None  # callback(radius_px: int)
         self.ai_erase_cancelled = None      # callback()
+        self.straighten_line_completed = None  # callback(p1: tuple[float, float], p2: tuple[float, float], axis: str)
+        self.straighten_cancelled = None       # callback()
         
         self.handle_size = 10
+
+    @property
+    def is_straighten_mode(self) -> bool:
+        return self.mode in ("STRAIGHTEN_H", "STRAIGHTEN_V", "STRAIGHTEN_AUTO")
 
     @property
     def crop_mode(self):
@@ -130,6 +146,8 @@ class CanvasWidget(QWidget):
         self.selected_shape = None
         self._ai_erase_active_stroke = None
         self._ai_erase_rect_start_img = None
+        self._straighten_p1_img = None
+        self._straighten_p2_img = None
         if prev_mode == 'AI_ERASE' and mode != 'AI_ERASE':
             self.clear_ai_erase_mask()
         if mode == 'CROP' and self.crop_norm_rect is None and self.qt_image and not self.qt_image.isNull():
@@ -139,7 +157,7 @@ class CanvasWidget(QWidget):
                 self.set_crop_norm_rect(QRectF(0.05, 0.05, 0.90, 0.90))
         self.update()
         
-        if mode == 'CROP':
+        if mode == 'CROP' or mode in ('STRAIGHTEN_H', 'STRAIGHTEN_V', 'STRAIGHTEN_AUTO'):
             self.setCursor(Qt.CursorShape.CrossCursor)
         elif mode == 'AI_ERASE':
             self.setCursor(
@@ -164,6 +182,23 @@ class CanvasWidget(QWidget):
 
     def set_straighten_guide_active(self, active: bool):
         self.straighten_guide_active = bool(active)
+        self.update()
+
+    def flash_detected_straighten_lines(
+        self,
+        lines_norm: list[tuple[float, float, float, float]] | None,
+        duration_ms: int = 1600,
+    ):
+        """Briefly highlights the consensus structural lines detected by Auto-Straighten."""
+        self._detected_straighten_lines = list(lines_norm or [])
+        if self._detected_straighten_lines:
+            self._detected_lines_timer.start(max(300, int(duration_ms)))
+        else:
+            self._detected_lines_timer.stop()
+        self.update()
+
+    def _clear_detected_straighten_lines(self):
+        self._detected_straighten_lines = []
         self.update()
 
     def set_crop_norm_rect(self, norm_rect: QRectF | None):
@@ -259,26 +294,27 @@ class CanvasWidget(QWidget):
         """Applies the current interactive crop selection and invokes callbacks."""
         if self.mode != "CROP" or not self.crop_completed:
             return False
-        if self.selection_rect.isEmpty() and self.crop_norm_rect is not None and not self.img_draw_rect.isEmpty():
-            self._sync_selection_rect_from_norm()
-        if not self.selection_rect.isEmpty():
+        if self.crop_norm_rect is not None and self.qt_image and not self.qt_image.isNull():
+            # Use exact floating-point normalized coordinates mapped onto the displayed image
+            # so widget resizes, toolbar toggles, zoom/pan, and integer screen truncation
+            # never introduce vertical or horizontal crop drift.
+            iw = float(self.qt_image.width())
+            ih = float(self.qt_image.height())
+            nr = self.crop_norm_rect
+            rect_img = QRectF(
+                nr.left() * iw,
+                nr.top() * ih,
+                max(1.0, nr.width() * iw),
+                max(1.0, nr.height() * ih),
+            )
+            self.crop_completed(rect_img, 1.0, 0.0, 0.0)
+        elif not self.selection_rect.isEmpty():
             self.crop_completed(
                 self.selection_rect,
                 self.scale_factor,
                 self.img_draw_rect.x(),
                 self.img_draw_rect.y(),
             )
-        elif self.crop_norm_rect is not None and self.qt_image and not self.qt_image.isNull():
-            # Fallback if applied programmatically before first paintEvent
-            iw, ih = self.qt_image.width(), self.qt_image.height()
-            nr = self.crop_norm_rect
-            rect_img = QRect(
-                int(round(nr.left() * iw)),
-                int(round(nr.top() * ih)),
-                max(1, int(round(nr.width() * iw))),
-                max(1, int(round(nr.height() * ih))),
-            )
-            self.crop_completed(rect_img, 1.0, 0, 0)
         else:
             return False
 
@@ -471,8 +507,12 @@ class CanvasWidget(QWidget):
             self.draw_handles(painter, self.selected_shape)
 
         # Draw Straightening Composition Guides over full image when straightening is active
-        if self.straighten_guide_active and self.mode != 'CROP':
+        if (self.straighten_guide_active or self.is_straighten_mode) and self.mode != 'CROP':
             self.draw_composition_guides(painter, QRectF(self.img_draw_rect), emphasize_horizon=True)
+
+        # Draw Auto-Straighten detected structural lines flash & interactive reference line
+        if self._detected_straighten_lines or self.is_straighten_mode:
+            self.draw_straighten_line_ui(painter)
 
         # Draw Crop Selection (includes configurable thirds/center/grid guides inside crop frame)
         if self.mode == 'CROP':
@@ -636,6 +676,99 @@ class CanvasWidget(QWidget):
             arm = 9.0
             _dual_line(QPointF(cx - arm, cy), QPointF(cx + arm, cy), QColor(255, 255, 255, 240), 1.6, dashed=False)
             _dual_line(QPointF(cx, cy - arm), QPointF(cx, cy + arm), QColor(255, 255, 255, 240), 1.6, dashed=False)
+
+        painter.restore()
+
+    def draw_straighten_line_ui(self, painter: QPainter):
+        """
+        Draws (a) brief highlight of Auto-Straighten detected reference segments and
+        (b) the live interactive Horizontal / Vertical / Auto alignment line with a
+        0°/90° dashed target reference axis and real-time angle pill badge.
+        """
+        if not self.qt_image or self.qt_image.isNull() or self.img_draw_rect.isEmpty():
+            return
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        # 1. Auto-straighten consensus lines highlight
+        if self._detected_straighten_lines:
+            ir = self.img_draw_rect
+            dw, dh = float(ir.width()), float(ir.height())
+            ox, oy = float(ir.left()), float(ir.top())
+            for seg in self._detected_straighten_lines:
+                if len(seg) != 4:
+                    continue
+                p1 = QPointF(ox + seg[0] * dw, oy + seg[1] * dh)
+                p2 = QPointF(ox + seg[2] * dw, oy + seg[3] * dh)
+                painter.setPen(QPen(QColor(0, 0, 0, 150), 3.6))
+                painter.drawLine(p1, p2)
+                painter.setPen(QPen(QColor(63, 185, 80, 225), 1.8))
+                painter.drawLine(p1, p2)
+
+        # 2. Interactive reference line being traced by the user
+        if self.is_straighten_mode and self._straighten_p1_img is not None and self._straighten_p2_img is not None:
+            p1_img = (self._straighten_p1_img.x(), self._straighten_p1_img.y())
+            p2_img = (self._straighten_p2_img.x(), self._straighten_p2_img.y())
+            axis_req = (
+                "horizontal"
+                if self.mode == "STRAIGHTEN_H"
+                else ("vertical" if self.mode == "STRAIGHTEN_V" else "auto")
+            )
+            delta_deg, resolved_axis = compute_angle_from_reference_line(p1_img, p2_img, axis=axis_req)
+            p1_w = self.map_from_image(self._straighten_p1_img)
+            p2_w = self.map_from_image(self._straighten_p2_img)
+            mid_w = QPointF(0.5 * (p1_w.x() + p2_w.x()), 0.5 * (p1_w.y() + p2_w.y()))
+            line_col = QColor("#58a6ff") if resolved_axis == "horizontal" else QColor("#f2cc60")
+
+            # Dashed target 0° horizontal or 90° vertical ghost reference through midpoint
+            ir = self.img_draw_rect
+            if resolved_axis == "horizontal":
+                ref_a = QPointF(ir.left(), mid_w.y())
+                ref_b = QPointF(ir.right(), mid_w.y())
+            else:
+                ref_a = QPointF(mid_w.x(), ir.top())
+                ref_b = QPointF(mid_w.x(), ir.bottom())
+            painter.setPen(QPen(QColor(0, 0, 0, 130), 2.4, Qt.PenStyle.DashLine))
+            painter.drawLine(ref_a, ref_b)
+            ghost_col = QColor(line_col)
+            ghost_col.setAlpha(155)
+            painter.setPen(QPen(ghost_col, 1.2, Qt.PenStyle.DashLine))
+            painter.drawLine(ref_a, ref_b)
+
+            # High-contrast traced line
+            painter.setPen(QPen(QColor(0, 0, 0, 185), 4.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(p1_w, p2_w)
+            painter.setPen(QPen(line_col, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(p1_w, p2_w)
+
+            # Endpoint circular handles
+            painter.setBrush(QColor("#ffffff"))
+            painter.setPen(QPen(line_col, 2.0))
+            painter.drawEllipse(p1_w, 5.0, 5.0)
+            painter.drawEllipse(p2_w, 5.0, 5.0)
+
+            # Floating live angle badge
+            icon_txt = "➖ Horizonte" if resolved_axis == "horizontal" else "┃ Vertical"
+            badge_txt = f" {icon_txt} · {delta_deg:+.1f}° "
+            font = QFont()
+            font.setPointSize(9)
+            font.setBold(True)
+            painter.setFont(font)
+            fm = painter.fontMetrics()
+            bw = fm.horizontalAdvance(badge_txt) + 10
+            bh = fm.height() + 6
+            bx = int(round(mid_w.x() - bw * 0.5))
+            by = int(round(mid_w.y() - bh - 12))
+            if by < 6:
+                by = int(round(mid_w.y() + 12))
+            bx = max(6, min(self.width() - bw - 6, bx))
+            badge_rect = QRect(bx, by, bw, bh)
+            painter.setBrush(QColor(18, 22, 28, 225))
+            painter.setPen(QPen(line_col, 1.2))
+            painter.drawRoundedRect(badge_rect, 5, 5)
+            painter.setPen(QColor("#f0f6fc"))
+            painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, badge_txt)
 
         painter.restore()
 
@@ -849,6 +982,26 @@ class CanvasWidget(QWidget):
              self.update()
              return
 
+        # 1C. STRAIGHTEN REFERENCE-LINE MODE (Horizontal / Vertical / Auto)
+        if self.is_straighten_mode:
+             if event.button() == Qt.MouseButton.RightButton:
+                 self._straighten_p1_img = None
+                 self._straighten_p2_img = None
+                 self.is_creating = False
+                 self.update()
+                 return
+             if event.button() != Qt.MouseButton.LeftButton:
+                 return
+             img_pos = self.map_to_image(pos)
+             iw = float(self.qt_image.width())
+             ih = float(self.qt_image.height())
+             clamped = QPointF(max(0.0, min(iw, img_pos.x())), max(0.0, min(ih, img_pos.y())))
+             self._straighten_p1_img = clamped
+             self._straighten_p2_img = clamped
+             self.is_creating = True
+             self.update()
+             return
+
         # 2. DRAWING MODES
         if self.mode.startswith('DRAW_'):
              self.is_creating = True
@@ -926,6 +1079,19 @@ class CanvasWidget(QWidget):
                         if not pts or (abs(pts[-1][0] - norm_pt[0]) + abs(pts[-1][1] - norm_pt[1])) > 0.002:
                             pts.append([norm_pt[0], norm_pt[1]])
             self.update()
+            return
+
+        # STRAIGHTEN REFERENCE-LINE Logic
+        if self.is_straighten_mode:
+            if self.is_creating and self._straighten_p1_img is not None and self.qt_image:
+                img_pos = self.map_to_image(pos)
+                iw = float(self.qt_image.width())
+                ih = float(self.qt_image.height())
+                self._straighten_p2_img = QPointF(
+                    max(0.0, min(iw, img_pos.x())),
+                    max(0.0, min(ih, img_pos.y())),
+                )
+                self.update()
             return
 
         # CROP Logic
@@ -1109,6 +1275,27 @@ class CanvasWidget(QWidget):
             self.update()
             return
 
+        if self.is_straighten_mode:
+            if self.is_creating and self._straighten_p1_img is not None and self._straighten_p2_img is not None:
+                p1 = (float(self._straighten_p1_img.x()), float(self._straighten_p1_img.y()))
+                p2 = (float(self._straighten_p2_img.x()), float(self._straighten_p2_img.y()))
+                axis_req = (
+                    "horizontal"
+                    if self.mode == "STRAIGHTEN_H"
+                    else ("vertical" if self.mode == "STRAIGHTEN_V" else "auto")
+                )
+                self._straighten_p1_img = None
+                self._straighten_p2_img = None
+                self.is_creating = False
+                dx = p2[0] - p1[0]
+                dy = p2[1] - p1[1]
+                if (dx * dx + dy * dy) >= 36.0 and self.straighten_line_completed:
+                    self.straighten_line_completed(p1, p2, axis_req)
+                self.update()
+                return
+            self.is_creating = False
+            return
+
         if self.is_creating:
             if self.mode == 'DRAW_TEXT':
                  # Prompt for text
@@ -1140,6 +1327,9 @@ class CanvasWidget(QWidget):
         self.update()
 
     def mouseDoubleClickEvent(self, event):
+         if self.is_straighten_mode:
+             return
+
          if self.mode == 'CROP':
              self.apply_active_crop()
          elif self.selected_shape and self.selected_shape.type == 'text':
@@ -1172,6 +1362,16 @@ class CanvasWidget(QWidget):
                    if self.ai_erase_brush_changed:
                         self.ai_erase_brush_changed(self.ai_erase_brush_radius)
                    return
+
+         if self.is_straighten_mode:
+             if event.key() == Qt.Key.Key_Escape:
+                 self._straighten_p1_img = None
+                 self._straighten_p2_img = None
+                 self.is_creating = False
+                 self.set_mode('SELECT_SHAPE')
+                 if self.straighten_cancelled:
+                     self.straighten_cancelled()
+                 return
 
          if self.mode == 'CROP':
              if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):

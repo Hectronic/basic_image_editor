@@ -1,5 +1,5 @@
 {
-  "version": "3.0",
+  "version": "3.1",
   "author": "Hector Alvarez — Biblioteca de Presets RAW 16-bit (Sony a6000) — Motor Nativo 24MP Float32",
   "reglas_globales_siempre_activas": {
     "exposicion_luminosa": "Nunca subexponer; usar levantamiento gamma en medios tonos (ev +0.20 a +0.44) + apertura de sombras con protección de negros puros (toe-guard) + dodge radial selectivo en rostros/sujetos principales.",
@@ -11,6 +11,7 @@
     "electric_chroma_hd": {
       "id": "m3_experimental_electric_chroma",
       "nombre": "★ DESTACADO 1: Electric Chroma HD (Zafiro & Oro Eléctrico)",
+      "categoria": "Destacados",
       "destacado": true,
       "frecuencia_en_seleccion": "6 de 9 fotos en seleccion/ (DSC05213, DSC05232, DSC05321, DSC05379, DSC05402, DSC05440)",
       "ideal_para": "Escenas nocturnas, conciertos, velas, retratos dramáticos, trenes en movimiento y contraluces.",
@@ -48,6 +49,7 @@
     "editorial_viva_intima_hd": {
       "id": "m2_editorial_viva_encuadre_alt",
       "nombre": "★ DESTACADO 2: Editorial Contemporánea Viva & Anti-Quemado (Encuadre Íntimo)",
+      "categoria": "Destacados",
       "destacado": true,
       "frecuencia_en_seleccion": "2 de 9 fotos en seleccion/ (DSC05230, DSC05366)",
       "ideal_para": "Retratos cercanos, miradas expresivas, ofrendas con velas y escenas con telas rojas/doradas propensas a saturarse.",
@@ -80,6 +82,7 @@
     "moderna_definida_hd": {
       "id": "m1_moderna_definida_HD",
       "nombre": "★ DESTACADO 3: Moderna Ultra-Definida HD (Documental Limpio)",
+      "categoria": "Destacados",
       "destacado": true,
       "frecuencia_en_seleccion": "1 de 9 fotos en seleccion/ (DSC05436)",
       "ideal_para": "Fotografía documental diurna, trenes, arquitectura, paisajes urbanos y máxima fidelidad cromática sin grano.",
@@ -113,6 +116,7 @@
     "selectivo_platino_hd": {
       "id": "m4_experimental_selectivo_platino",
       "nombre": "Experimental Aislamiento Cromático & Platino Líquido HD",
+      "categoria": "Artístico & Creativo",
       "destacado": false,
       "ideal_para": "Destacar sujetos rojos/dorados/cálidos (saris, velas, campanas de bronce) sobre un fondo monocromo frío de platino.",
       "parametros": {
@@ -142,6 +146,7 @@
     "clasica_documental_reportaje": {
       "id": "v1_clasica_documental",
       "nombre": "Clásica Documental Editorial (Serie Tren / Reportaje)",
+      "categoria": "Documental & Reportaje",
       "destacado": false,
       "ideal_para": "Reportaje general en exterior, manteniendo colores naturales y atmósfera.",
       "parametros": {
@@ -170,6 +175,7 @@
     "kodachrome_64_cine": {
       "id": "v2_creativa_kodachrome_cine",
       "nombre": "Creativa Kodachrome 64 / Cine Cálido",
+      "categoria": "Analógico & Película",
       "destacado": false,
       "ideal_para": "Estética nostálgica cálida en exteriores diurnos y barridos de trenes (grano desactivado o muy sutil).",
       "parametros": {
@@ -198,6 +204,7 @@
     "cinestill_800t_halacion": {
       "id": "v3_creativa_cinestill_800T",
       "nombre": "CineStill 800T Nocturno & Halación Cálida",
+      "categoria": "Cine & Nocturno",
       "destacado": false,
       "ideal_para": "Tomas nocturnas con luces puntuales o velas donde se busca contraste teal/ámbar y halo cálido en las llamas.",
       "parametros": {
@@ -233,6 +240,7 @@
     "blancoynegro_platino_hd": {
       "id": "v4_blancoynegro_platino_hd",
       "nombre": "Blanco y Negro Platino Puro HD (Sin Grano)",
+      "categoria": "Blanco y Negro",
       "destacado": false,
       "ideal_para": "Monocromo contemporáneo de alto microcontraste y negros profundos sin ruido.",
       "parametros": {
@@ -260,6 +268,7 @@
     "natgeo_wildlife_hd": {
       "id": "v5_natgeo_wildlife_hd",
       "nombre": "Documental de Naturaleza (National Geographic Wildlife HD)",
+      "categoria": "Documental & Reportaje",
       "destacado": false,
       "ideal_para": "Fauna salvaje, primates, aves y naturaleza urbana con texturas ultra nítidas de pelaje/corteza, verdes profundos orgánicos y contraste editorial.",
       "parametros": {
@@ -290,6 +299,7 @@
     "bbc_earth_golden_canopy": {
       "id": "v6_bbc_earth_golden_canopy",
       "nombre": "Documental Fauna Luz Dorada (BBC Earth / Dosel Cálido)",
+      "categoria": "Cine & Nocturno",
       "destacado": false,
       "ideal_para": "Estética cinematográfica de documental de naturaleza con luz cálida de dosel, sombras verde-bosque sutiles y volumen atmosférico.",
       "parametros": {
@@ -321,6 +331,815 @@
         "vignette": {"strength": 0.26, "feather": 0.78},
         "film_grain": {"amount": 0.0},
         "sharpen_hd": {"fine_amount": 0.56, "medium_amount": 0.26}
+      }
+    },
+    "leica_street_crisp": {
+      "id": "v7_leica_street_crisp",
+      "nombre": "Leica Street Crisp (Microcontraste Callejero)",
+      "categoria": "Documental & Reportaje",
+      "destacado": false,
+      "ideal_para": "Fotografía callejera europea, fachadas, sombras urbanas marcadas y rojos profundos limpios.",
+      "parametros": {
+        "wb_shift": [0.99, 1.01],
+        "denoise": {"chroma_strength": 18, "luma_strength": 10, "nlm_h": 5},
+        "clarity": 0.46,
+        "dehaze": 0.24,
+        "tone": {
+          "ev": 0.18,
+          "shadows": 0.34,
+          "highlights": -0.24,
+          "blacks": -0.022,
+          "contrast": 0.32
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.012, -0.004, 0.018],
+          "highlight_rgb": [0.016, 0.010, -0.006],
+          "vibrance": 0.24,
+          "saturation": 0.04
+        },
+        "gamut_protection": {"red_tame": 0.20, "highlight_rolloff": 0.16},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.22, "feather": 0.82},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.58, "medium_amount": 0.28}
+      }
+    },
+    "arquitectura_acero_hd": {
+      "id": "v8_arquitectura_acero_hd",
+      "nombre": "Arquitectura & Acero HD (Estructura Cristalina)",
+      "categoria": "Documental & Reportaje",
+      "destacado": false,
+      "ideal_para": "Edificios, puentes, interiores modernos, piedra y geometría urbana de máxima precisión.",
+      "parametros": {
+        "wb_shift": [0.97, 1.03],
+        "denoise": {"chroma_strength": 18, "luma_strength": 12, "nlm_h": 6},
+        "clarity": 0.54,
+        "dehaze": 0.32,
+        "tone": {
+          "ev": 0.20,
+          "shadows": 0.44,
+          "highlights": -0.28,
+          "blacks": -0.024,
+          "contrast": 0.30
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.014, 0.000, 0.022],
+          "highlight_rgb": [0.004, 0.008, 0.010],
+          "vibrance": 0.22,
+          "saturation": -0.04
+        },
+        "gamut_protection": {"red_tame": 0.16, "highlight_rolloff": 0.18},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.16, "feather": 0.86},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.64, "medium_amount": 0.32}
+      }
+    },
+    "kodak_portra_400": {
+      "id": "v9_kodak_portra_400",
+      "nombre": "Kodak Portra 400 (Analógico Piel & Pastel)",
+      "categoria": "Analógico & Película",
+      "destacado": false,
+      "ideal_para": "Retratos con luz natural, bodas, viajes y escenas soleadas con tonos piel cálidos y suaves.",
+      "parametros": {
+        "wb_shift": [1.04, 0.96],
+        "denoise": {"chroma_strength": 18, "luma_strength": 12, "nlm_h": 6},
+        "clarity": 0.20,
+        "dehaze": 0.10,
+        "tone": {
+          "ev": 0.32,
+          "shadows": 0.50,
+          "highlights": -0.26,
+          "blacks": 0.014,
+          "contrast": 0.16
+        },
+        "color_grading": {
+          "shadow_rgb": [0.006, 0.010, 0.004],
+          "highlight_rgb": [0.032, 0.018, -0.018],
+          "vibrance": 0.22,
+          "saturation": -0.04
+        },
+        "gamut_protection": {"red_tame": 0.26, "highlight_rolloff": 0.24},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.14, "feather": 0.88},
+        "film_grain": {"amount": 0.012},
+        "sharpen_hd": {"fine_amount": 0.38, "medium_amount": 0.16}
+      }
+    },
+    "fuji_velvia_50": {
+      "id": "v10_fuji_velvia_50",
+      "nombre": "Fujifilm Velvia 50 (Diapositiva Paisaje)",
+      "categoria": "Analógico & Película",
+      "destacado": false,
+      "ideal_para": "Paisajes, montañas, amaneceres, vegetación intensa y cielos vibrantes estilo diapositiva.",
+      "parametros": {
+        "wb_shift": [1.02, 0.99],
+        "denoise": {"chroma_strength": 14, "luma_strength": 8, "nlm_h": 4},
+        "clarity": 0.42,
+        "dehaze": 0.26,
+        "tone": {
+          "ev": 0.20,
+          "shadows": 0.36,
+          "highlights": -0.24,
+          "blacks": -0.022,
+          "contrast": 0.34
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.012, 0.004, 0.022],
+          "highlight_rgb": [0.026, 0.012, -0.006],
+          "vibrance": 0.48,
+          "saturation": 0.14
+        },
+        "gamut_protection": {"red_tame": 0.24, "highlight_rolloff": 0.16},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.20, "feather": 0.84},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.56, "medium_amount": 0.26}
+      }
+    },
+    "fuji_classic_chrome": {
+      "id": "v11_fuji_classic_chrome",
+      "nombre": "Fujifilm Classic Chrome (Documental Sobrio)",
+      "categoria": "Analógico & Película",
+      "destacado": false,
+      "ideal_para": "Reportaje urbano, crónicas de viaje y fotografía de calle con paleta contenida y atemporal.",
+      "parametros": {
+        "wb_shift": [1.00, 1.01],
+        "denoise": {"chroma_strength": 16, "luma_strength": 10, "nlm_h": 5},
+        "clarity": 0.34,
+        "dehaze": 0.18,
+        "tone": {
+          "ev": 0.20,
+          "shadows": 0.32,
+          "highlights": -0.22,
+          "blacks": 0.010,
+          "contrast": 0.28
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.014, 0.004, 0.016],
+          "highlight_rgb": [0.024, 0.014, -0.012],
+          "vibrance": 0.10,
+          "saturation": -0.14
+        },
+        "gamut_protection": {"red_tame": 0.24, "highlight_rolloff": 0.18},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.18, "feather": 0.84},
+        "film_grain": {"amount": 0.008},
+        "sharpen_hd": {"fine_amount": 0.46, "medium_amount": 0.20}
+      }
+    },
+    "kodak_gold_200": {
+      "id": "v12_kodak_gold_200",
+      "nombre": "Kodak Gold 200 (Verano Cálido 35mm)",
+      "categoria": "Analógico & Película",
+      "destacado": false,
+      "ideal_para": "Vacaciones, tarde soleada, escenas familiares y nostalgia cálida de película 35mm.",
+      "parametros": {
+        "wb_shift": [1.07, 0.92],
+        "denoise": {"chroma_strength": 16, "luma_strength": 10, "nlm_h": 5},
+        "clarity": 0.26,
+        "dehaze": 0.14,
+        "tone": {
+          "ev": 0.30,
+          "shadows": 0.44,
+          "highlights": -0.18,
+          "blacks": 0.014,
+          "contrast": 0.22
+        },
+        "color_grading": {
+          "shadow_rgb": [0.014, 0.010, -0.014],
+          "highlight_rgb": [0.048, 0.028, -0.032],
+          "vibrance": 0.34,
+          "saturation": 0.06
+        },
+        "gamut_protection": {"red_tame": 0.24, "highlight_rolloff": 0.18},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.18, "feather": 0.84},
+        "film_grain": {"amount": 0.015},
+        "sharpen_hd": {"fine_amount": 0.42, "medium_amount": 0.18}
+      }
+    },
+    "agfa_vista_retro": {
+      "id": "v13_agfa_vista_retro",
+      "nombre": "Agfa Vista 400 Retro (Mate Vintage)",
+      "categoria": "Analógico & Película",
+      "destacado": false,
+      "ideal_para": "Fotografía callejera nostálgica, cafés, retratos casuales y estética retro con negros suaves.",
+      "parametros": {
+        "wb_shift": [1.03, 0.98],
+        "denoise": {"chroma_strength": 18, "luma_strength": 12, "nlm_h": 6},
+        "clarity": 0.24,
+        "dehaze": 0.10,
+        "tone": {
+          "ev": 0.26,
+          "shadows": 0.42,
+          "highlights": -0.18,
+          "blacks": 0.022,
+          "contrast": 0.22
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.010, 0.016, 0.008],
+          "highlight_rgb": [0.036, 0.018, -0.020],
+          "vibrance": 0.28,
+          "saturation": 0.02
+        },
+        "gamut_protection": {"red_tame": 0.22, "highlight_rolloff": 0.16},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.24, "feather": 0.80},
+        "film_grain": {"amount": 0.018},
+        "sharpen_hd": {"fine_amount": 0.40, "medium_amount": 0.18}
+      }
+    },
+    "teal_orange_blockbuster": {
+      "id": "v14_teal_orange_blockbuster",
+      "nombre": "Cine Teal & Orange (Gradación Película)",
+      "categoria": "Cine & Nocturno",
+      "destacado": false,
+      "ideal_para": "Escenas urbanas, atardeceres, acción y retratos cinematográficos con contraste cian/ámbar.",
+      "parametros": {
+        "wb_shift": [1.01, 0.99],
+        "denoise": {"chroma_strength": 24, "luma_strength": 16, "nlm_h": 8},
+        "clarity": 0.40,
+        "dehaze": 0.22,
+        "tone": {
+          "ev": 0.22,
+          "shadows": 0.40,
+          "highlights": -0.22,
+          "blacks": -0.016,
+          "contrast": 0.32
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.034, 0.010, 0.036],
+          "highlight_rgb": [0.048, 0.016, -0.032],
+          "vibrance": 0.34,
+          "saturation": 0.04
+        },
+        "gamut_protection": {"red_tame": 0.24, "highlight_rolloff": 0.16},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.24, "feather": 0.80},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.52, "medium_amount": 0.24}
+      }
+    },
+    "neon_tokyo_cyber": {
+      "id": "v15_neon_tokyo_cyber",
+      "nombre": "Neon Tokyo Nocturno (Índigo & Magenta)",
+      "categoria": "Cine & Nocturno",
+      "destacado": false,
+      "ideal_para": "Calles mojadas de noche, escaparates iluminados, neones, conciertos y fotografía nocturna urbana.",
+      "parametros": {
+        "wb_shift": [0.95, 1.06],
+        "denoise": {"chroma_strength": 32, "luma_strength": 24, "nlm_h": 11},
+        "clarity": 0.42,
+        "dehaze": 0.16,
+        "tone": {
+          "ev": 0.24,
+          "shadows": 0.42,
+          "highlights": -0.22,
+          "blacks": -0.020,
+          "contrast": 0.32
+        },
+        "color_grading": {
+          "shadow_rgb": [0.018, -0.016, 0.046],
+          "highlight_rgb": [0.028, -0.008, 0.024],
+          "vibrance": 0.42,
+          "saturation": 0.10
+        },
+        "gamut_protection": {"red_tame": 0.24, "highlight_rolloff": 0.14},
+        "specular_glow": {
+          "enabled": true,
+          "threshold": 0.72,
+          "strength": 0.22,
+          "tint": [0.95, 0.48, 0.98],
+          "radius": 31
+        },
+        "vignette": {"strength": 0.26, "feather": 0.76},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.52, "medium_amount": 0.24}
+      }
+    },
+    "hora_dorada_cine": {
+      "id": "v16_hora_dorada_cine",
+      "nombre": "Hora Dorada / Golden Hour (Atardecer)",
+      "categoria": "Cine & Nocturno",
+      "destacado": false,
+      "ideal_para": "Atardeceres, contraluces solares, retratos al aire libre y paisajes bañados en luz dorada.",
+      "parametros": {
+        "wb_shift": [1.10, 0.90],
+        "denoise": {"chroma_strength": 20, "luma_strength": 14, "nlm_h": 7},
+        "clarity": 0.30,
+        "dehaze": 0.12,
+        "tone": {
+          "ev": 0.30,
+          "shadows": 0.48,
+          "highlights": -0.24,
+          "blacks": -0.008,
+          "contrast": 0.24
+        },
+        "color_grading": {
+          "shadow_rgb": [0.014, 0.004, -0.014],
+          "highlight_rgb": [0.052, 0.026, -0.034],
+          "vibrance": 0.32,
+          "saturation": 0.05
+        },
+        "gamut_protection": {"red_tame": 0.26, "highlight_rolloff": 0.20},
+        "specular_glow": {
+          "enabled": true,
+          "threshold": 0.76,
+          "strength": 0.18,
+          "tint": [1.0, 0.80, 0.44],
+          "radius": 31
+        },
+        "vignette": {"strength": 0.20, "feather": 0.82},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.46, "medium_amount": 0.20}
+      }
+    },
+    "hora_azul_nordica": {
+      "id": "v17_hora_azul_nordica",
+      "nombre": "Hora Azul Nórdica (Crepúsculo Frío)",
+      "categoria": "Cine & Nocturno",
+      "destacado": false,
+      "ideal_para": "Crepúsculo, nieve, niebla costera, arquitectura al anochecer y atmósferas serenas frías.",
+      "parametros": {
+        "wb_shift": [0.92, 1.09],
+        "denoise": {"chroma_strength": 24, "luma_strength": 18, "nlm_h": 8},
+        "clarity": 0.36,
+        "dehaze": 0.20,
+        "tone": {
+          "ev": 0.22,
+          "shadows": 0.42,
+          "highlights": -0.22,
+          "blacks": -0.016,
+          "contrast": 0.26
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.026, 0.004, 0.044],
+          "highlight_rgb": [-0.008, 0.008, 0.022],
+          "vibrance": 0.26,
+          "saturation": -0.02
+        },
+        "gamut_protection": {"red_tame": 0.18, "highlight_rolloff": 0.16},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.22, "feather": 0.82},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.50, "medium_amount": 0.24}
+      }
+    },
+    "retrato_piel_seda": {
+      "id": "v18_retrato_piel_seda",
+      "nombre": "Retrato Piel Seda (Luz Natural Suave)",
+      "categoria": "Retrato & Moda",
+      "destacado": false,
+      "ideal_para": "Primeros planos, retratos de estudio o ventana con piel limpia, suave y colores orgánicos.",
+      "parametros": {
+        "wb_shift": [1.02, 0.98],
+        "denoise": {"chroma_strength": 24, "luma_strength": 18, "nlm_h": 8},
+        "clarity": 0.14,
+        "dehaze": 0.08,
+        "tone": {
+          "ev": 0.30,
+          "shadows": 0.46,
+          "highlights": -0.24,
+          "blacks": 0.008,
+          "contrast": 0.16
+        },
+        "color_grading": {
+          "shadow_rgb": [0.004, 0.006, 0.008],
+          "highlight_rgb": [0.018, 0.010, -0.008],
+          "vibrance": 0.18,
+          "saturation": -0.04
+        },
+        "gamut_protection": {"red_tame": 0.34, "highlight_rolloff": 0.26},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.14, "feather": 0.88},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.34, "medium_amount": 0.14}
+      }
+    },
+    "moda_pastel_aireado": {
+      "id": "v19_moda_pastel_aireado",
+      "nombre": "Moda Pastel Aireado (Clave Alta Editorial)",
+      "categoria": "Retrato & Moda",
+      "destacado": false,
+      "ideal_para": "Moda, lifestyle luminoso, interiores blancos y retratos en exterior con tonos pastel limpios.",
+      "parametros": {
+        "wb_shift": [1.01, 1.00],
+        "denoise": {"chroma_strength": 20, "luma_strength": 14, "nlm_h": 6},
+        "clarity": 0.16,
+        "dehaze": 0.06,
+        "tone": {
+          "ev": 0.40,
+          "shadows": 0.56,
+          "highlights": -0.22,
+          "blacks": 0.022,
+          "contrast": 0.12
+        },
+        "color_grading": {
+          "shadow_rgb": [0.008, 0.008, 0.016],
+          "highlight_rgb": [0.018, 0.012, 0.004],
+          "vibrance": 0.14,
+          "saturation": -0.08
+        },
+        "gamut_protection": {"red_tame": 0.28, "highlight_rolloff": 0.24},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.08, "feather": 0.90},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.38, "medium_amount": 0.16}
+      }
+    },
+    "editorial_moody_ambar": {
+      "id": "v20_editorial_moody_ambar",
+      "nombre": "Editorial Moody Ámbar (Contraste Dramático)",
+      "categoria": "Retrato & Moda",
+      "destacado": false,
+      "ideal_para": "Retratos de carácter, luz lateral de ventana, gastronomía oscura y editoriales dramáticos.",
+      "parametros": {
+        "wb_shift": [1.04, 0.96],
+        "denoise": {"chroma_strength": 26, "luma_strength": 20, "nlm_h": 9},
+        "clarity": 0.36,
+        "dehaze": 0.18,
+        "tone": {
+          "ev": 0.06,
+          "shadows": 0.22,
+          "highlights": -0.24,
+          "blacks": -0.028,
+          "contrast": 0.34
+        },
+        "color_grading": {
+          "shadow_rgb": [0.012, 0.004, -0.012],
+          "highlight_rgb": [0.034, 0.016, -0.022],
+          "vibrance": 0.18,
+          "saturation": -0.08
+        },
+        "gamut_protection": {"red_tame": 0.28, "highlight_rolloff": 0.20},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.32, "feather": 0.76},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.50, "medium_amount": 0.22}
+      }
+    },
+    "boda_atemporal_suave": {
+      "id": "v21_boda_atemporal_suave",
+      "nombre": "Boda Atemporal Suave (Blancos Cremosos)",
+      "categoria": "Retrato & Moda",
+      "destacado": false,
+      "ideal_para": "Bodas, eventos luminosos, vestidos blancos y jardines con verdes suaves y tonos románticos.",
+      "parametros": {
+        "wb_shift": [1.03, 0.98],
+        "denoise": {"chroma_strength": 20, "luma_strength": 14, "nlm_h": 7},
+        "clarity": 0.20,
+        "dehaze": 0.10,
+        "tone": {
+          "ev": 0.34,
+          "shadows": 0.50,
+          "highlights": -0.28,
+          "blacks": 0.012,
+          "contrast": 0.16
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.006, 0.006, 0.002],
+          "highlight_rgb": [0.016, 0.010, -0.006],
+          "vibrance": 0.16,
+          "saturation": -0.06
+        },
+        "gamut_protection": {"red_tame": 0.28, "highlight_rolloff": 0.28},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.12, "feather": 0.88},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.42, "medium_amount": 0.18}
+      }
+    },
+    "tri_x_400_callejero": {
+      "id": "v22_tri_x_400_callejero",
+      "nombre": "Kodak Tri-X 400 Callejero (B&N Contraste & Grano)",
+      "categoria": "Blanco y Negro",
+      "destacado": false,
+      "ideal_para": "Fotografía callejera clásica, reportaje de alto impacto y retratos con grano analógico auténtico.",
+      "parametros": {
+        "wb_shift": [1.00, 1.00],
+        "denoise": {"chroma_strength": 20, "luma_strength": 10, "nlm_h": 5},
+        "clarity": 0.54,
+        "dehaze": 0.24,
+        "bw_conversion": {
+          "enabled": true,
+          "channel_weights": [0.56, 0.34, 0.10],
+          "sepia_tint": [0.002, 0.002, 0.000]
+        },
+        "tone": {
+          "ev": 0.20,
+          "shadows": 0.34,
+          "highlights": -0.16,
+          "blacks": -0.028,
+          "contrast": 0.44
+        },
+        "vignette": {"strength": 0.28, "feather": 0.78},
+        "film_grain": {"amount": 0.028},
+        "sharpen_hd": {"fine_amount": 0.54, "medium_amount": 0.26}
+      }
+    },
+    "ilford_hp5_suave": {
+      "id": "v23_ilford_hp5_suave",
+      "nombre": "Ilford HP5 Plus Suave (B&N Documental Clásico)",
+      "categoria": "Blanco y Negro",
+      "destacado": false,
+      "ideal_para": "Reportaje en blanco y negro de amplia latitud tonal, grises matizados y sombras abiertas.",
+      "parametros": {
+        "wb_shift": [1.00, 1.00],
+        "denoise": {"chroma_strength": 22, "luma_strength": 14, "nlm_h": 7},
+        "clarity": 0.36,
+        "dehaze": 0.14,
+        "bw_conversion": {
+          "enabled": true,
+          "channel_weights": [0.38, 0.44, 0.18],
+          "sepia_tint": [0.004, 0.003, -0.002]
+        },
+        "tone": {
+          "ev": 0.26,
+          "shadows": 0.48,
+          "highlights": -0.20,
+          "blacks": 0.016,
+          "contrast": 0.24
+        },
+        "vignette": {"strength": 0.18, "feather": 0.84},
+        "film_grain": {"amount": 0.018},
+        "sharpen_hd": {"fine_amount": 0.46, "medium_amount": 0.22}
+      }
+    },
+    "bn_clave_alta_estudio": {
+      "id": "v24_bn_clave_alta_estudio",
+      "nombre": "B&N Clave Alta / High-Key (Luminoso)",
+      "categoria": "Blanco y Negro",
+      "destacado": false,
+      "ideal_para": "Retratos luminosos, fondos blancos, niebla minimalista y fotografía artística aireada.",
+      "parametros": {
+        "wb_shift": [1.00, 1.00],
+        "denoise": {"chroma_strength": 24, "luma_strength": 18, "nlm_h": 8},
+        "clarity": 0.26,
+        "dehaze": 0.10,
+        "bw_conversion": {
+          "enabled": true,
+          "channel_weights": [0.58, 0.32, 0.10],
+          "sepia_tint": [0.000, 0.002, 0.006]
+        },
+        "tone": {
+          "ev": 0.46,
+          "shadows": 0.58,
+          "highlights": -0.18,
+          "blacks": 0.012,
+          "contrast": 0.20
+        },
+        "vignette": {"strength": 0.10, "feather": 0.88},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.44, "medium_amount": 0.20}
+      }
+    },
+    "bn_sepia_archivo": {
+      "id": "v25_bn_sepia_archivo",
+      "nombre": "B&N Sepia Archivo (Cuarto Oscuro Clásico)",
+      "categoria": "Blanco y Negro",
+      "destacado": false,
+      "ideal_para": "Arquitectura histórica, retratos atemporales y escenas nostálgicas con virado cálido sepia.",
+      "parametros": {
+        "wb_shift": [1.00, 1.00],
+        "denoise": {"chroma_strength": 22, "luma_strength": 14, "nlm_h": 7},
+        "clarity": 0.38,
+        "dehaze": 0.16,
+        "bw_conversion": {
+          "enabled": true,
+          "channel_weights": [0.42, 0.42, 0.16],
+          "sepia_tint": [0.048, 0.022, -0.032]
+        },
+        "tone": {
+          "ev": 0.24,
+          "shadows": 0.42,
+          "highlights": -0.18,
+          "blacks": 0.014,
+          "contrast": 0.28
+        },
+        "vignette": {"strength": 0.28, "feather": 0.78},
+        "film_grain": {"amount": 0.012},
+        "sharpen_hd": {"fine_amount": 0.46, "medium_amount": 0.22}
+      }
+    },
+    "cross_process_lomo": {
+      "id": "v26_cross_process_lomo",
+      "nombre": "Cross-Process Lomo (Proceso Cruzado)",
+      "categoria": "Artístico & Creativo",
+      "destacado": false,
+      "ideal_para": "Fotografía experimental, viajes creativos, conciertos y estética Lomography de alto impacto.",
+      "parametros": {
+        "wb_shift": [1.02, 0.98],
+        "denoise": {"chroma_strength": 16, "luma_strength": 10, "nlm_h": 5},
+        "clarity": 0.38,
+        "dehaze": 0.16,
+        "tone": {
+          "ev": 0.22,
+          "shadows": 0.38,
+          "highlights": -0.16,
+          "blacks": -0.016,
+          "contrast": 0.36
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.032, 0.024, 0.036],
+          "highlight_rgb": [0.054, 0.034, -0.042],
+          "vibrance": 0.38,
+          "saturation": 0.10
+        },
+        "gamut_protection": {"red_tame": 0.20, "highlight_rolloff": 0.14},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.36, "feather": 0.72},
+        "film_grain": {"amount": 0.014},
+        "sharpen_hd": {"fine_amount": 0.48, "medium_amount": 0.22}
+      }
+    },
+    "mate_bosque_nordico": {
+      "id": "v27_mate_bosque_nordico",
+      "nombre": "Bosque Nórdico Mate (Atmósfera Melancólica)",
+      "categoria": "Artístico & Creativo",
+      "destacado": false,
+      "ideal_para": "Bosques húmedos, montañas nubladas, cabañas, lluvia y retratos introspectivos en exterior.",
+      "parametros": {
+        "wb_shift": [0.97, 1.03],
+        "denoise": {"chroma_strength": 22, "luma_strength": 16, "nlm_h": 8},
+        "clarity": 0.30,
+        "dehaze": 0.14,
+        "tone": {
+          "ev": 0.16,
+          "shadows": 0.36,
+          "highlights": -0.24,
+          "blacks": 0.032,
+          "contrast": 0.24
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.018, 0.018, 0.004],
+          "highlight_rgb": [-0.008, 0.006, 0.014],
+          "vibrance": 0.12,
+          "saturation": -0.16
+        },
+        "gamut_protection": {"red_tame": 0.20, "highlight_rolloff": 0.18},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.26, "feather": 0.78},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.48, "medium_amount": 0.22}
+      }
+    },
+    "verano_mediterraneo": {
+      "id": "v28_verano_mediterraneo",
+      "nombre": "Verano Mediterráneo (Turquesa & Sol Limpio)",
+      "categoria": "Artístico & Creativo",
+      "destacado": false,
+      "ideal_para": "Costas, pueblos blancos, mar turquesa, terrazas y fotografía luminosa de viaje.",
+      "parametros": {
+        "wb_shift": [1.04, 0.97],
+        "denoise": {"chroma_strength": 16, "luma_strength": 10, "nlm_h": 5},
+        "clarity": 0.34,
+        "dehaze": 0.24,
+        "tone": {
+          "ev": 0.34,
+          "shadows": 0.48,
+          "highlights": -0.22,
+          "blacks": -0.012,
+          "contrast": 0.22
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.016, 0.016, 0.030],
+          "highlight_rgb": [0.034, 0.022, -0.016],
+          "vibrance": 0.40,
+          "saturation": 0.08
+        },
+        "gamut_protection": {"red_tame": 0.22, "highlight_rolloff": 0.18},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.12, "feather": 0.88},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.52, "medium_amount": 0.24}
+      }
+    },
+    "fuji_pro_400h": {
+      "id": "v29_fuji_pro_400h",
+      "nombre": "Fujifilm Pro 400H (Pastel Cian & Aireado)",
+      "categoria": "Analógico & Película",
+      "destacado": false,
+      "ideal_para": "Retratos luminosos, bodas al aire libre, piel limpia y sombras pastel cian-verde características.",
+      "parametros": {
+        "wb_shift": [0.99, 1.02],
+        "denoise": {"chroma_strength": 18, "luma_strength": 12, "nlm_h": 6},
+        "clarity": 0.18,
+        "dehaze": 0.08,
+        "tone": {
+          "ev": 0.36,
+          "shadows": 0.54,
+          "highlights": -0.26,
+          "blacks": 0.016,
+          "contrast": 0.14
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.012, 0.014, 0.018],
+          "highlight_rgb": [0.016, 0.014, 0.002],
+          "vibrance": 0.18,
+          "saturation": -0.06
+        },
+        "gamut_protection": {"red_tame": 0.28, "highlight_rolloff": 0.26},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.10, "feather": 0.90},
+        "film_grain": {"amount": 0.010},
+        "sharpen_hd": {"fine_amount": 0.38, "medium_amount": 0.16}
+      }
+    },
+    "paisaje_alpes_hd": {
+      "id": "v30_paisaje_alpes_hd",
+      "nombre": "Paisaje Alpes HD (Aire Puro & Detalle)",
+      "categoria": "Documental & Reportaje",
+      "destacado": false,
+      "ideal_para": "Montañas, lagos, grandes paisajes diurnos, cielos nítidos y máxima profundidad atmosférica.",
+      "parametros": {
+        "wb_shift": [1.00, 1.02],
+        "denoise": {"chroma_strength": 16, "luma_strength": 10, "nlm_h": 5},
+        "clarity": 0.46,
+        "dehaze": 0.34,
+        "tone": {
+          "ev": 0.22,
+          "shadows": 0.48,
+          "highlights": -0.28,
+          "blacks": -0.020,
+          "contrast": 0.28
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.012, 0.006, 0.020],
+          "highlight_rgb": [0.014, 0.012, -0.004],
+          "vibrance": 0.36,
+          "saturation": 0.06
+        },
+        "gamut_protection": {"red_tame": 0.18, "highlight_rolloff": 0.20},
+        "specular_glow": {"enabled": false},
+        "vignette": {"strength": 0.16, "feather": 0.86},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.60, "medium_amount": 0.28}
+      }
+    },
+    "cinema_blade_amber": {
+      "id": "v31_cinema_blade_amber",
+      "nombre": "Cine Ámbar Distópico (Niebla & Oro)",
+      "categoria": "Cine & Nocturno",
+      "destacado": false,
+      "ideal_para": "Atmósferas cinematográficas cálidas con niebla, interiores con polvo de luz y retratos de ciencia ficción.",
+      "parametros": {
+        "wb_shift": [1.09, 0.91],
+        "denoise": {"chroma_strength": 28, "luma_strength": 20, "nlm_h": 10},
+        "clarity": 0.36,
+        "dehaze": 0.14,
+        "tone": {
+          "ev": 0.16,
+          "shadows": 0.34,
+          "highlights": -0.22,
+          "blacks": -0.018,
+          "contrast": 0.34
+        },
+        "color_grading": {
+          "shadow_rgb": [-0.014, 0.006, -0.004],
+          "highlight_rgb": [0.056, 0.030, -0.036],
+          "vibrance": 0.24,
+          "saturation": -0.06
+        },
+        "gamut_protection": {"red_tame": 0.26, "highlight_rolloff": 0.18},
+        "specular_glow": {
+          "enabled": true,
+          "threshold": 0.74,
+          "strength": 0.20,
+          "tint": [1.0, 0.72, 0.30],
+          "radius": 33
+        },
+        "vignette": {"strength": 0.30, "feather": 0.76},
+        "film_grain": {"amount": 0.010},
+        "sharpen_hd": {"fine_amount": 0.48, "medium_amount": 0.22}
+      }
+    },
+    "leica_monochrom_crisp": {
+      "id": "v32_leica_monochrom_crisp",
+      "nombre": "Leica Monochrom Puro (Plata & Detalle)",
+      "categoria": "Blanco y Negro",
+      "destacado": false,
+      "ideal_para": "Blanco y negro quirúrgico de máxima resolución, luz dura, arquitectura y retrato editorial limpio.",
+      "parametros": {
+        "wb_shift": [1.00, 1.00],
+        "denoise": {"chroma_strength": 22, "luma_strength": 14, "nlm_h": 7},
+        "clarity": 0.60,
+        "dehaze": 0.28,
+        "bw_conversion": {
+          "enabled": true,
+          "channel_weights": [0.34, 0.52, 0.14],
+          "sepia_tint": [0.000, 0.000, 0.002]
+        },
+        "tone": {
+          "ev": 0.24,
+          "shadows": 0.40,
+          "highlights": -0.20,
+          "blacks": -0.026,
+          "contrast": 0.40
+        },
+        "vignette": {"strength": 0.20, "feather": 0.82},
+        "film_grain": {"amount": 0.0},
+        "sharpen_hd": {"fine_amount": 0.64, "medium_amount": 0.32}
       }
     }
   }
