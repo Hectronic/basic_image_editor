@@ -16,9 +16,11 @@ from src.processing.llm_chat_agent import (
     EMBEDDED_QWEN_MODELS,
     LUMEN_LIGERA_LABEL,
     LUMEN_ROBUSTA_LABEL,
+    LUMEN_VISION_LABEL,
     VALID_CROP_ASPECTS,
     build_system_prompt,
     empty_geometry,
+    encode_image_for_vlm,
     get_model_display_name,
     get_model_status,
     has_geometry_changes,
@@ -46,16 +48,17 @@ def _load_module(name: str, path: Path):
 
 
 def test_v2_models_registration_priority_and_local_status(tmp_path):
-    # ONLY the 2 curated fine-tuned Lumen models are exposed (Robusta & Ligera)
-    assert list(EMBEDDED_QWEN_MODELS.keys()) == [LUMEN_ROBUSTA_LABEL, LUMEN_LIGERA_LABEL]
+    # ONLY the 3 curated fine-tuned Lumen models are exposed (Visión 3B, Robusta & Ligera)
+    assert list(EMBEDDED_QWEN_MODELS.keys()) == [LUMEN_VISION_LABEL, LUMEN_ROBUSTA_LABEL, LUMEN_LIGERA_LABEL]
+    assert EMBEDDED_QWEN_MODELS[LUMEN_VISION_LABEL] == "lumen-vision.gguf"
     assert EMBEDDED_QWEN_MODELS[LUMEN_ROBUSTA_LABEL] == "lumen-robusta.gguf"
     assert EMBEDDED_QWEN_MODELS[LUMEN_LIGERA_LABEL] == "lumen-ligera.gguf"
 
-    # Even if stray base or v1 GGUFs exist on disk, UI selector exposes ONLY Lumen Robusta & Ligera
+    # Even if stray base or v1 GGUFs exist on disk, UI selector exposes ONLY curated Lumen models
     (tmp_path / "qwen2.5-0.5b-instruct.gguf").write_bytes(b"base" * 1024)
     (tmp_path / "qwen2.5-1.5b-instruct.gguf").write_bytes(b"base" * 1024)
     (tmp_path / "qwen2.5-0.5b-photo-v1.gguf").write_bytes(b"v1" * 1024)
-    assert list_embedded_qwen_models(str(tmp_path)) == [LUMEN_ROBUSTA_LABEL, LUMEN_LIGERA_LABEL]
+    assert list_embedded_qwen_models(str(tmp_path)) == [LUMEN_VISION_LABEL, LUMEN_ROBUSTA_LABEL, LUMEN_LIGERA_LABEL]
 
     # Empty fine-tuned models -> defaults to Lumen Ligera (fast ~380 MB initial auto-download)
     assert select_best_local_model(str(tmp_path)) == LUMEN_LIGERA_LABEL
@@ -65,9 +68,21 @@ def test_v2_models_registration_priority_and_local_status(tmp_path):
     assert resolve_model_path(LUMEN_LIGERA_LABEL, models_dir=str(tmp_path)).endswith("qwen2.5-0.5b-photo-v2.gguf")
     assert select_best_local_model(str(tmp_path)) == LUMEN_LIGERA_LABEL
 
-    # Installing Lumen Robusta takes top priority
+    # Installing Lumen Robusta takes priority over Ligera
     (tmp_path / "lumen-robusta.gguf").write_bytes(b"robusta" * 2048)
     assert select_best_local_model(str(tmp_path)) == LUMEN_ROBUSTA_LABEL
+
+    # Installing Lumen Visión WITHOUT mmproj does NOT select Visión yet (reports missing mmproj)
+    (tmp_path / "lumen-vision.gguf").write_bytes(b"vision" * 2048)
+    assert select_best_local_model(str(tmp_path)) == LUMEN_ROBUSTA_LABEL
+    vis_partial = get_model_status(LUMEN_VISION_LABEL, models_dir=str(tmp_path))
+    assert vis_partial["exists"] is False and "mmproj" in vis_partial["status_text"]
+
+    # Installing mmproj alongside lumen-vision.gguf promotes Lumen Visión to top priority
+    (tmp_path / "lumen-vision-mmproj.gguf").write_bytes(b"mmproj" * 1024)
+    assert select_best_local_model(str(tmp_path)) == LUMEN_VISION_LABEL
+    vis_ok = get_model_status(LUMEN_VISION_LABEL, models_dir=str(tmp_path))
+    assert vis_ok["exists"] is True and vis_ok["is_vision"] is True and "Visión" in vis_ok["status_text"]
 
     status = get_model_status(LUMEN_ROBUSTA_LABEL, models_dir=str(tmp_path))
     assert status["exists"] is True
@@ -249,7 +264,8 @@ def test_gui_local_chat_toolbar_badges_json_and_multi_command_execution(qtbot, t
     # Toolbar button & shortcut exist and open/focus local chat
     assert "chat_ia" in win.actions
     win.open_ai_chat()
-    assert "Sin Ollama" in win.assistant_dock.model_status_lbl.text() or "models/" in win.assistant_dock.model_status_lbl.text()
+    status_lbl_text = win.assistant_dock.model_status_lbl.text()
+    assert any(tok in status_lbl_text for tok in ("Sin Ollama", "Visión + texto", "models/"))
     assert len(win.assistant_dock._quick_chip_buttons) >= 4
 
     # Enable JSON inspector toggle
@@ -298,6 +314,7 @@ def test_gui_local_chat_toolbar_badges_json_and_multi_command_execution(qtbot, t
     assert "editorial_viva_hd" in html_text
     assert "Lumen Robusta" in html_text
     assert [win.assistant_dock.model_combo.itemText(i) for i in range(win.assistant_dock.model_combo.count())] == [
+        LUMEN_VISION_LABEL,
         LUMEN_ROBUSTA_LABEL,
         LUMEN_LIGERA_LABEL,
     ]
@@ -646,4 +663,91 @@ def test_visual_telemetry_prompt_and_preference_capture_on_version_export_and_cu
     finally:
         win.folder_dock.shutdown()
         win.close()
+
+
+def test_lumen_vision_multimodal_inference_and_vlm_dataset_export(tmp_path):
+    """
+    Verifies:
+    1. `encode_image_for_vlm()` converts PIL/ndarray images into <=512px JPEG data URIs.
+    2. `query_qwen_agent(..., model_name=LUMEN_VISION_LABEL)` sends multimodal `image_url` +
+       `text` content blocks to `llama_cpp.Llama` and marks `used_vision=True`.
+    3. `training/scripts/export_vlm_dataset.py` produces valid multimodal `vlm_train.jsonl` /
+       `vlm_valid.jsonl` mixing real user preferences + synthetic visual scenes.
+    """
+    from unittest.mock import MagicMock, patch
+    from PIL import Image
+    import numpy as np
+    from src.processing.chat_feedback_store import PreferenceDatasetStore
+
+    rgb = np.full((640, 960, 3), 0.5, dtype=np.float32)
+    uri = encode_image_for_vlm(rgb, max_side=512)
+    assert uri is not None and uri.startswith("data:image/jpeg;base64,")
+
+    mock_llm = MagicMock()
+    mock_llm.create_chat_completion.return_value = {
+        "choices": [
+            {
+                "message": {
+                    "content": json.dumps(
+                        {
+                            "reply": "Viendo los tonos de la foto, aplico Kodak Portra 400.",
+                            "action": "update",
+                            "preset": "kodak_portra_400",
+                            "preset_intensity": 0.85,
+                            "adjustments": {"ev": 0.1},
+                            "geometry": {},
+                            "save_preset_as": None,
+                        }
+                    )
+                }
+            }
+        ]
+    }
+
+    with patch("src.processing.llm_chat_agent.get_embedded_llama", return_value=mock_llm):
+        res = query_qwen_agent(
+            "Mira la foto y pon el mejor preset",
+            state={"active_preset": "none", "scene_type": "Retrato", "image_data_uri": uri},
+            model_name=LUMEN_VISION_LABEL,
+            auto_download=False,
+        )
+    assert res["preset"] == "kodak_portra_400"
+    assert res["used_vision"] is True
+    assert res["model_label"] == "Lumen Visión"
+    sent_msgs = mock_llm.create_chat_completion.call_args.kwargs["messages"]
+    assert isinstance(sent_msgs[-1]["content"], list)
+    assert sent_msgs[-1]["content"][0]["type"] == "image_url"
+    assert sent_msgs[-1]["content"][1]["type"] == "text"
+
+    # VLM dataset builder combines real preference thumbs + synthetic scenes
+    pref_path = tmp_path / "prefs.jsonl"
+    thumbs_dir = tmp_path / "preference_thumbs"
+    pstore = PreferenceDatasetStore(pref_path, thumbs_dir)
+    pil_im = Image.new("RGB", (400, 300), color=(210, 150, 90))
+    pstore.record_preference(
+        event="exported",
+        recipe={"active_preset": "hora_dorada_cine", "preset_intensity": 0.9, "ev": 0.15},
+        analysis={"scene_type": "Atardecer", "mean_luma": 0.45, "recommended_preset": "hora_dorada_cine"},
+        source_name="DSC0001.ARW",
+        preview_pil=pil_im,
+    )
+
+    exp_vlm = _load_module("export_vlm_dataset", REPO_ROOT / "training" / "scripts" / "export_vlm_dataset.py")
+    vlm_tr = tmp_path / "vlm_train.jsonl"
+    vlm_va = tmp_path / "vlm_valid.jsonl"
+    summary = exp_vlm.build_vlm_dataset(
+        preferences_path=pref_path,
+        thumbs_root=tmp_path,
+        synth_dir=tmp_path / "synth_thumbs",
+        train_out=vlm_tr,
+        valid_out=vlm_va,
+        synthetic_count=10,
+    )
+    assert summary["total"] == 11
+    assert summary["real_preferences"] == 1
+    assert summary["synthetic"] == 10
+    assert vlm_tr.exists() and vlm_va.exists()
+    first = json.loads(vlm_tr.read_text(encoding="utf-8").splitlines()[0])
+    assert first["messages"][1]["content"][0]["type"] == "image"
+    assert Path(first["messages"][1]["content"][0]["image"]).exists()
 

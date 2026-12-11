@@ -8,6 +8,8 @@ the Free Software Foundation, either version 3 of the License, or
 (at your option) any later version.
 """
 
+import base64
+import io
 import json
 import logging
 import os
@@ -20,8 +22,10 @@ import numpy as np
 
 try:
     from llama_cpp import Llama
+    from llama_cpp.llama_chat_format import Qwen25VLChatHandler
 except ImportError:  # pragma: no cover
     Llama = None
+    Qwen25VLChatHandler = None
 
 from src.processing.preset_engine import (
     PRESET_DEFINITIONS,
@@ -41,21 +45,33 @@ logger = logging.getLogger(__name__)
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 MODELS_DIR = os.path.join(REPO_ROOT, "models")
 
+LUMEN_VISION_LABEL = "Lumen Visión (Multimodal 3B)"
 LUMEN_ROBUSTA_LABEL = "Lumen Robusta (Máxima precisión)"
 LUMEN_LIGERA_LABEL = "Lumen Ligera (Rápida y compacta)"
 
-# Curated catalog exposed to the editor UI: ONLY fine-tuned Lumen photo models (Robusta & Ligera)
+# Curated catalog exposed to the editor UI: fine-tuned Lumen photo models (Visión 3B + Robusta + Ligera)
 EMBEDDED_QWEN_MODELS = {
+    LUMEN_VISION_LABEL: "lumen-vision.gguf",
     LUMEN_ROBUSTA_LABEL: "lumen-robusta.gguf",
     LUMEN_LIGERA_LABEL: "lumen-ligera.gguf",
 }
 CURATED_AI_MODELS = EMBEDDED_QWEN_MODELS
 
 MODEL_METADATA: dict[str, dict] = {
+    "lumen-vision.gguf": {
+        "label": LUMEN_VISION_LABEL,
+        "short_name": "Lumen Visión",
+        "tier": "vision",
+        "is_vision": True,
+        "mmproj_filename": "lumen-vision-mmproj.gguf",
+        "approx_mb": 2560,
+        "legacy_filename": "qwen2.5-vl-3b-photo-v3.gguf",
+    },
     "lumen-robusta.gguf": {
         "label": LUMEN_ROBUSTA_LABEL,
         "short_name": "Lumen Robusta",
         "tier": "robusta",
+        "is_vision": False,
         "approx_mb": 941,
         "legacy_filename": "qwen2.5-1.5b-photo-v2.gguf",
     },
@@ -63,12 +79,21 @@ MODEL_METADATA: dict[str, dict] = {
         "label": LUMEN_LIGERA_LABEL,
         "short_name": "Lumen Ligera",
         "tier": "ligera",
+        "is_vision": False,
         "approx_mb": 380,
         "legacy_filename": "qwen2.5-0.5b-photo-v2.gguf",
     },
 }
 
 MODEL_DOWNLOAD_URLS = {
+    "lumen-vision.gguf": (
+        "https://github.com/Hectronic/basic_image_editor/releases/download/models-v3/"
+        "qwen2.5-vl-3b-photo-v3-q4_k_m.gguf"
+    ),
+    "lumen-vision-mmproj.gguf": (
+        "https://github.com/Hectronic/basic_image_editor/releases/download/models-v3/"
+        "qwen2.5-vl-3b-mmproj-f16.gguf"
+    ),
     "lumen-robusta.gguf": (
         "https://github.com/Hectronic/basic_image_editor/releases/download/models-v2/"
         "qwen2.5-1.5b-photo-v2.gguf"
@@ -79,8 +104,16 @@ MODEL_DOWNLOAD_URLS = {
     ),
 }
 
-# Aliases so UI labels, short names, and legacy V2 identifiers resolve to the curated Lumen GGUFs
+# Aliases so UI labels, short names, and legacy identifiers resolve to the curated Lumen GGUFs
 MODEL_FILENAME_ALIASES = {
+    LUMEN_VISION_LABEL: "lumen-vision.gguf",
+    "Lumen Visión": "lumen-vision.gguf",
+    "Lumen Vision": "lumen-vision.gguf",
+    "lumen-vision": "lumen-vision.gguf",
+    "lumen-vision.gguf": "lumen-vision.gguf",
+    "vision": "lumen-vision.gguf",
+    "qwen2.5-vl-3b-photo-v3": "lumen-vision.gguf",
+    "qwen2.5-vl-3b-photo-v3.gguf": "lumen-vision.gguf",
     LUMEN_ROBUSTA_LABEL: "lumen-robusta.gguf",
     "Lumen Robusta": "lumen-robusta.gguf",
     "lumen-robusta": "lumen-robusta.gguf",
@@ -356,10 +389,66 @@ def resolve_model_path(model_name: str, models_dir: str = MODELS_DIR) -> str:
     return canonical_path
 
 
+def is_vision_model(model_name: str) -> bool:
+    """Returns True if `model_name` refers to a multimodal vision-language Lumen model."""
+    canonical = _canonical_model_filename(model_name)
+    return bool(MODEL_METADATA.get(canonical, {}).get("is_vision", False))
+
+
+def resolve_mmproj_path(model_name: str, models_dir: str = MODELS_DIR) -> str | None:
+    """Returns the expected `mmproj` GGUF path for vision models, or None for text-only models."""
+    canonical = _canonical_model_filename(model_name)
+    mmproj = MODEL_METADATA.get(canonical, {}).get("mmproj_filename")
+    if not mmproj:
+        return None
+    return os.path.join(models_dir, mmproj)
+
+
+def encode_image_for_vlm(image_input, max_side: int = 512) -> str | None:
+    """
+    Encodes a PIL Image, float32/uint8 numpy array, file path, or existing data URI
+    into a compact `data:image/jpeg;base64,...` URI (<= `max_side` px) for Qwen2.5-VL.
+    """
+    if image_input is None:
+        return None
+    if isinstance(image_input, str):
+        if image_input.startswith("data:image/"):
+            return image_input
+        if not os.path.exists(image_input):
+            return None
+        from PIL import Image
+
+        with Image.open(image_input) as im:
+            pil_im = im.convert("RGB")
+    elif isinstance(image_input, np.ndarray):
+        from PIL import Image
+
+        arr = image_input
+        if arr.dtype != np.uint8:
+            arr = np.clip(arr * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
+        pil_im = Image.fromarray(arr[..., :3], mode="RGB")
+    else:
+        from PIL import Image
+
+        if not isinstance(image_input, Image.Image):
+            return None
+        pil_im = image_input.convert("RGB")
+
+    side = max(128, int(max_side))
+    if max(pil_im.size) > side:
+        pil_im = pil_im.copy()
+        pil_im.thumbnail((side, side), Image.Resampling.LANCZOS)
+
+    buf = io.BytesIO()
+    pil_im.save(buf, format="JPEG", quality=86, optimize=True)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    return f"data:image/jpeg;base64,{b64}"
+
+
 def list_embedded_qwen_models(models_dir: str = MODELS_DIR) -> list[str]:
     """
     Returns ONLY the curated fine-tuned Lumen photo models offered in the editor UI:
-    `Lumen Robusta (Máxima precisión)` and `Lumen Ligera (Rápida y compacta)`.
+    `Lumen Visión (Multimodal 3B)`, `Lumen Robusta (Máxima precisión)`, and `Lumen Ligera (Rápida y compacta)`.
     """
     _ = models_dir  # Kept for signature compatibility; only curated fine-tuned models are exposed.
     return list(EMBEDDED_QWEN_MODELS.keys())
@@ -368,8 +457,19 @@ def list_embedded_qwen_models(models_dir: str = MODELS_DIR) -> list[str]:
 def select_best_local_model(models_dir: str = MODELS_DIR) -> str:
     """
     Selects the highest-priority fine-tuned Lumen model installed in `models_dir` (zero Ollama).
-    Priority: Lumen Robusta (if present) > Lumen Ligera (if present) > Lumen Ligera (fast initial auto-download).
+    Priority: Lumen Visión (if GGUF + mmproj present) > Lumen Robusta > Lumen Ligera.
     """
+    vis_path = resolve_model_path(LUMEN_VISION_LABEL, models_dir=models_dir)
+    mm_path = resolve_mmproj_path(LUMEN_VISION_LABEL, models_dir=models_dir)
+    if (
+        os.path.exists(vis_path)
+        and os.path.getsize(vis_path) > 0
+        and mm_path
+        and os.path.exists(mm_path)
+        and os.path.getsize(mm_path) > 0
+    ):
+        return LUMEN_VISION_LABEL
+
     for label in (LUMEN_ROBUSTA_LABEL, LUMEN_LIGERA_LABEL):
         path = resolve_model_path(label, models_dir=models_dir)
         if os.path.exists(path) and os.path.getsize(path) > 0:
@@ -383,21 +483,33 @@ def get_model_status(model_name: str, models_dir: str = MODELS_DIR) -> dict:
     meta = MODEL_METADATA.get(canonical, {})
     short_name = meta.get("short_name", os.path.basename(canonical))
     approx_mb = meta.get("approx_mb")
+    is_vis = bool(meta.get("is_vision", False))
 
     path = resolve_model_path(model_name, models_dir=models_dir)
+    mmproj_path = resolve_mmproj_path(model_name, models_dir=models_dir)
     filename = canonical if canonical in MODEL_METADATA else os.path.basename(path)
-    exists = os.path.exists(path) and os.path.getsize(path) > 0
-    size_mb = round(os.path.getsize(path) / (1024 * 1024), 1) if exists else 0.0
+    model_exists = os.path.exists(path) and os.path.getsize(path) > 0
+    mmproj_exists = (not is_vis) or (bool(mmproj_path) and os.path.exists(mmproj_path) and os.path.getsize(mmproj_path) > 0)
+    exists = model_exists and mmproj_exists
+
+    size_mb = round(os.path.getsize(path) / (1024 * 1024), 1) if model_exists else 0.0
+    if is_vis and mmproj_path and os.path.exists(mmproj_path):
+        size_mb += round(os.path.getsize(mmproj_path) / (1024 * 1024), 1)
+
     can_dl = canonical in MODEL_DOWNLOAD_URLS
     has_llama_cpp = Llama is not None
 
     if exists and has_llama_cpp:
-        status_text = f"🟢 {short_name} ({size_mb:.0f} MB) · Local en proceso (Sin Ollama)"
+        mode_str = "👁️ Visión + texto en proceso" if is_vis else "Local en proceso (Sin Ollama)"
+        status_text = f"🟢 {short_name} ({size_mb:.0f} MB) · {mode_str}"
     elif exists and not has_llama_cpp:
         status_text = f"🟡 {short_name} presente · Falta llama-cpp-python (NLU activo)"
+    elif is_vis and model_exists and not mmproj_exists:
+        status_text = f"🟠 {short_name}: falta proyector visual mmproj en models/"
     elif can_dl and has_llama_cpp:
         size_hint = f" (~{approx_mb} MB)" if approx_mb else ""
-        status_text = f"🔵 Auto-descarga {short_name}{size_hint} al primer mensaje (Sin Ollama)"
+        vis_tag = "👁️ " if is_vis else ""
+        status_text = f"🔵 {vis_tag}Auto-descarga {short_name}{size_hint} al primer mensaje (Sin Ollama)"
     else:
         status_text = f"🟠 {short_name} no encontrado en models/ (usará NLU local)"
 
@@ -406,6 +518,8 @@ def get_model_status(model_name: str, models_dir: str = MODELS_DIR) -> dict:
         "display_name": short_name,
         "filename": filename,
         "path": path,
+        "mmproj_path": mmproj_path,
+        "is_vision": is_vis,
         "exists": exists,
         "size_mb": size_mb,
         "can_auto_download": can_dl,
@@ -414,61 +528,73 @@ def get_model_status(model_name: str, models_dir: str = MODELS_DIR) -> dict:
     }
 
 
+def _download_file_atomic(
+    url: str,
+    dest_path: str,
+    progress_callback: Callable[[int, int], None] | None = None,
+) -> str:
+    if os.path.exists(dest_path) and os.path.getsize(dest_path) > 0:
+        return dest_path
+    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+    part_path = f"{dest_path}.part"
+    logger.info(f"Downloading Lumen GGUF asset from {url} -> {dest_path} ...")
+    req = urllib.request.Request(url, headers={"User-Agent": "BasicImageEditor/3.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp, open(part_path, "wb") as out_f:
+            total_header = resp.headers.get("Content-Length")
+            total_bytes = int(total_header) if total_header and total_header.isdigit() else 0
+            downloaded = 0
+            chunk_size = 1024 * 1024
+            while True:
+                chunk = resp.read(chunk_size)
+                if not chunk:
+                    break
+                out_f.write(chunk)
+                downloaded += len(chunk)
+                if progress_callback is not None:
+                    progress_callback(downloaded, total_bytes)
+        os.replace(part_path, dest_path)
+        logger.info(f"Successfully downloaded model asset to {dest_path} ({downloaded} bytes)")
+        return dest_path
+    except Exception:
+        if os.path.exists(part_path):
+            try:
+                os.remove(part_path)
+            except OSError:
+                pass
+        raise
+
+
 def ensure_model_downloaded(
     model_name: str,
     models_dir: str = MODELS_DIR,
     progress_callback: Callable[[int, int], None] | None = None,
 ) -> str:
     """
-    Ensures the requested fine-tuned Lumen GGUF model exists in `models_dir`.
-    If missing and a GitHub Release URL is registered in `MODEL_DOWNLOAD_URLS`, downloads it
-    atomically via a `.part` temporary file while reporting `(downloaded_bytes, total_bytes)`.
+    Ensures the requested fine-tuned Lumen GGUF model (and `mmproj` if vision) exists in `models_dir`.
+    Downloads atomically via `.part` temporary files while reporting `(downloaded_bytes, total_bytes)`.
     """
     model_path = resolve_model_path(model_name, models_dir=models_dir)
-    if os.path.exists(model_path) and os.path.getsize(model_path) > 0:
-        return model_path
-
+    mmproj_path = resolve_mmproj_path(model_name, models_dir=models_dir)
     canonical = _canonical_model_filename(model_name)
-    url = MODEL_DOWNLOAD_URLS.get(canonical)
-    if not url:
-        raise FileNotFoundError(f"Embedded GGUF model not found and no download URL registered: {model_path}")
 
     with _DOWNLOAD_LOCK:
-        if os.path.exists(model_path) and os.path.getsize(model_path) > 0:
-            return model_path
+        if not (os.path.exists(model_path) and os.path.getsize(model_path) > 0):
+            url = MODEL_DOWNLOAD_URLS.get(canonical)
+            if not url:
+                raise FileNotFoundError(
+                    f"Embedded GGUF model not found and no download URL registered: {model_path}"
+                )
+            _download_file_atomic(url, model_path, progress_callback=progress_callback)
 
-        os.makedirs(models_dir, exist_ok=True)
-        part_path = f"{model_path}.part"
-        logger.info(f"Downloading Lumen GGUF model '{canonical}' from {url} ...")
+        if mmproj_path and not (os.path.exists(mmproj_path) and os.path.getsize(mmproj_path) > 0):
+            mm_key = os.path.basename(mmproj_path)
+            mm_url = MODEL_DOWNLOAD_URLS.get(mm_key)
+            if not mm_url:
+                raise FileNotFoundError(f"Vision mmproj file missing and no URL registered: {mmproj_path}")
+            _download_file_atomic(mm_url, mmproj_path, progress_callback=progress_callback)
 
-        req = urllib.request.Request(
-            url,
-            headers={"User-Agent": "BasicImageEditor/2.0"},
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp, open(part_path, "wb") as out_f:
-                total_header = resp.headers.get("Content-Length")
-                total_bytes = int(total_header) if total_header and total_header.isdigit() else 0
-                downloaded = 0
-                chunk_size = 1024 * 1024  # 1 MB chunks
-                while True:
-                    chunk = resp.read(chunk_size)
-                    if not chunk:
-                        break
-                    out_f.write(chunk)
-                    downloaded += len(chunk)
-                    if progress_callback is not None:
-                        progress_callback(downloaded, total_bytes)
-            os.replace(part_path, model_path)
-            logger.info(f"Successfully downloaded model to {model_path} ({downloaded} bytes)")
-            return model_path
-        except Exception:
-            if os.path.exists(part_path):
-                try:
-                    os.remove(part_path)
-                except OSError:
-                    pass
-            raise
+    return model_path
 
 
 def get_embedded_llama(
@@ -479,7 +605,8 @@ def get_embedded_llama(
 ):
     """
     Loads and caches the in-process `llama_cpp.Llama` model instance from `models/*.gguf`.
-    Automatically downloads official base GGUF files on first use when `auto_download=True`.
+    For multimodal vision models (`Lumen Visión`), attaches `Qwen25VLChatHandler(mmproj)`
+    automatically so images are processed alongside text prompts.
     """
     if Llama is None:
         raise RuntimeError("llama-cpp-python is not installed.")
@@ -494,17 +621,31 @@ def get_embedded_llama(
         if not os.path.exists(model_path):
             raise FileNotFoundError(f"Embedded GGUF model not found: {model_path}")
 
+    mmproj_path = resolve_mmproj_path(model_name, models_dir=models_dir)
+    is_vis = is_vision_model(model_name)
+    if is_vis and (not mmproj_path or not os.path.exists(mmproj_path)):
+        raise FileNotFoundError(f"Vision mmproj GGUF not found: {mmproj_path}")
+
+    cache_key = f"{model_path}|{mmproj_path}" if is_vis else model_path
     with _LLAMA_LOCK:
-        instance = _LOADED_LLAMA_INSTANCES.get(model_path)
+        instance = _LOADED_LLAMA_INSTANCES.get(cache_key)
         if instance is None:
             threads = max(2, min(8, (os.cpu_count() or 4) // 2))
-            instance = Llama(
-                model_path=model_path,
-                n_ctx=3072,
-                n_threads=threads,
-                verbose=False,
-            )
-            _LOADED_LLAMA_INSTANCES[model_path] = instance
+            llama_kwargs: dict = {
+                "model_path": model_path,
+                "n_ctx": 4096 if is_vis else 3072,
+                "n_threads": threads,
+                "verbose": False,
+            }
+            if is_vis:
+                if Qwen25VLChatHandler is None:
+                    raise RuntimeError("Qwen25VLChatHandler is not available in this llama-cpp-python build.")
+                llama_kwargs["chat_handler"] = Qwen25VLChatHandler(
+                    clip_model_path=mmproj_path,
+                    verbose=False,
+                )
+            instance = Llama(**llama_kwargs)
+            _LOADED_LLAMA_INSTANCES[cache_key] = instance
         return instance
 
 
@@ -1427,18 +1568,39 @@ def query_qwen_agent(
     models_dir: str = MODELS_DIR,
     auto_download: bool = True,
     progress_callback: Callable[[int, int], None] | None = None,
+    image_data_uri: str | None = None,
 ) -> dict:
     """
     Runs 100% embedded in-process inference using `llama_cpp.Llama` and local fine-tuned Lumen
-    GGUF weights (`models/lumen-robusta.gguf` / `models/lumen-ligera.gguf`), with ZERO Ollama.
+    GGUF weights (`lumen-vision.gguf`, `lumen-robusta.gguf`, `lumen-ligera.gguf`), with ZERO Ollama.
+    When `is_vision_model(model_name)` is True and an image is available (via `image_data_uri` or
+    `state["image_data_uri"]`), sends the photo directly alongside text via `Qwen25VLChatHandler`.
     """
     t0 = time.perf_counter()
-    messages = [{"role": "system", "content": build_system_prompt(state, user_message=user_message)}]
+    messages: list[dict] = [
+        {"role": "system", "content": build_system_prompt(state, user_message=user_message)}
+    ]
     if history:
         for msg in history[-4:]:
             if isinstance(msg, dict) and "role" in msg and "content" in msg:
                 messages.append({"role": msg["role"], "content": msg["content"]})
-    messages.append({"role": "user", "content": user_message})
+
+    raw_img = image_data_uri if image_data_uri is not None else (state.get("image_data_uri") if isinstance(state, dict) else None)
+    encoded_uri = encode_image_for_vlm(raw_img, max_side=512) if raw_img is not None else None
+    use_vision = is_vision_model(model_name) and bool(encoded_uri)
+
+    if use_vision:
+        messages.append(
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image_url", "image_url": {"url": encoded_uri}},
+                    {"type": "text", "text": user_message},
+                ],
+            }
+        )
+    else:
+        messages.append({"role": "user", "content": user_message})
 
     try:
         llm = get_embedded_llama(
@@ -1468,6 +1630,7 @@ def query_qwen_agent(
             else os.path.basename(resolve_model_path(model_name, models_dir=models_dir))
         )
         res["model_label"] = get_model_display_name(model_name)
+        res["used_vision"] = bool(use_vision)
         res["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
         res["raw_json"] = content.strip()
         res["badges"] = summarize_command_badges(res)
@@ -1477,6 +1640,7 @@ def query_qwen_agent(
         res = parse_natural_language_fallback(user_message, state)
         res["model_used"] = "fallback-nlu"
         res["model_label"] = "NLU Local"
+        res["used_vision"] = False
         res["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
         res["raw_json"] = json.dumps(res, ensure_ascii=False)
         res["badges"] = summarize_command_badges(res)
