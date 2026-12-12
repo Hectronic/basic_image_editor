@@ -194,6 +194,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--workers", type=int, default=2, help="Procesos en paralelo (default: 2).")
     p_rec.add_argument("--dry-run", action="store_true", help="Verificar alineación SIFT y presets sin sobrescribir archivos.")
 
+    # ------------------------------------------------------------------
+    # 5. mcp
+    # ------------------------------------------------------------------
+    p_mcp = subparsers.add_parser(
+        "mcp",
+        help="Inicia el servidor MCP (Model Context Protocol) para controlar el editor desde una IA externa.",
+    )
+    p_mcp.add_argument("--photo", default=None, help="Fotografía RAW o estándar inicial a cargar.")
+    p_mcp.add_argument("--http", action="store_true", help="Ejecutar en modo HTTP/SSE local en lugar de stdio.")
+    p_mcp.add_argument("--port", type=int, default=8765, help="Puerto HTTP local en modo --http (default: 8765).")
+    p_mcp.add_argument(
+        "--connect",
+        default=None,
+        help="Conecta stdio directamente a una GUI con MCP activo (p. ej. http://127.0.0.1:8765/mcp).",
+    )
+
     return parser
 
 
@@ -348,6 +364,42 @@ def _cmd_redevelop_crops(args: argparse.Namespace) -> int:
     return 2 if errors else 0
 
 
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    from src.mcp_server import (
+        DEFAULT_MCP_HOST,
+        HeadlessPhotoController,
+        LocalMCPHttpServer,
+        proxy_stdio_to_http,
+        serve_stdio,
+    )
+
+    connect_url = getattr(args, "connect", None)
+    if connect_url:
+        return proxy_stdio_to_http(connect_url)
+
+    controller = HeadlessPhotoController(initial_photo=getattr(args, "photo", None))
+    if getattr(args, "http", False):
+        import time
+
+        port = int(getattr(args, "port", 8765))
+        server = LocalMCPHttpServer(controller, host=DEFAULT_MCP_HOST, port=port)
+        server.start()
+        print(
+            f"MCP HTTP/SSE activo en {server.endpoint_url} (SSE: {server.sse_url}) — Ctrl+C para detener",
+            file=sys.stderr,
+        )
+        try:
+            while server.is_running:
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.stop()
+        return 0
+
+    return serve_stdio(controller)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -359,6 +411,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_plan(args)
     if args.command == "redevelop-crops":
         return _cmd_redevelop_crops(args)
+    if args.command == "mcp":
+        return _cmd_mcp(args)
     parser.print_help()
     return 0
 

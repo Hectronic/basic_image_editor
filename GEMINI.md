@@ -158,7 +158,7 @@ Todo el pipeline de entrenamiento QLoRA / MLX, datasets sintéticos y exportaci�
 
 ## 7. Arquitectura del Repositorio y Pruebas
 
-- `main.py` — Punto de entrada único: sin argumentos abre PyQt6; con subcomando CLI (`presets`, `reveal`, `plan`, `redevelop-crops`, `--help`) ejecuta `src/cli.py` **sin importar PyQt6**.
+- `main.py` — Punto de entrada único: sin argumentos abre PyQt6 (soporta `--mcp [--mcp-port 8765]` para activar el servidor MCP en vivo); con subcomando CLI (`presets`, `reveal`, `plan`, `redevelop-crops`, `mcp`, `--help`) ejecuta `src/cli.py` **sin importar PyQt6**.
 - `run.sh` / `reveal.sh` — Lanzadores portables que crean/usan el `venv/` local del repositorio.
 - `src/processing/`:
   - `raw_developer.py` — Decodificador RAW 16-bit v3.0 y operadores `float32` de estudio.
@@ -168,10 +168,11 @@ Todo el pipeline de entrenamiento QLoRA / MLX, datasets sintéticos y exportaci�
   - `reveal_assistant.py` — Diagnóstico de escena/ISO, `compute_auto_develop_params`, Smart Crop 1:1 y limpieza IA/C2PA.
   - `batch_developer.py` — Motor *headless* de sesiones, recetas JSON, hojas de contacto y `redevelop_crops_from_raw` (SIFT + NCC).
   - `llm_chat_agent.py` — Agente conversacional Qwen 2.5 GGUF + parser NLU.
+- `src/mcp_server.py` — Servidor MCP (*Model Context Protocol*, JSON-RPC 2.0 puro Python) con transporte `stdio`, HTTP Streamable (`POST /mcp`) y SSE (`GET /sse`), acceso completo a los 14 parámetros, 144+ presets, geometría, historial, versiones, previsualización JPEG y exportación en 15 formatos.
 - `src/model/image_model.py` — Proxy `1440px` + registro geométrico normalizado + `render_full_resolution()`.
-- `src/ui/` — `main_window.py`, `editor_tab.py`, `canvas_widget.py`, `preset_gallery_dock.py`, `assistant_dock.py`, `batch_dialog.py`, `start_page.py`.
+- `src/ui/` — `main_window.py`, `editor_tab.py`, `canvas_widget.py`, `preset_gallery_dock.py`, `assistant_dock.py`, `gui_mcp.py`, `batch_dialog.py`, `start_page.py`.
 - `training/` — Pipeline portable QLoRA/MLX, datasets sintéticos V2 (`training/data/*.jsonl`), reportes de evaluación (`training/reports/`) y lanzador `./training/scripts/train_v2.sh`. Los GGUF V2 + LoRAs se publican en GitHub Releases (`models-v2`) con auto-descarga integrada en el editor.
-- `openspec/specs/` — Especificaciones vivas (`raw-developer`, `preset-engine`, `smart-reveal-assistant`, `cli-batch-developer`, `qwen-chat-agent`, `image-editor-core`).
+- `openspec/specs/` — Especificaciones vivas (`raw-developer`, `preset-engine`, `smart-reveal-assistant`, `cli-batch-developer`, `qwen-chat-agent`, `mcp-server`, `image-editor-core`).
 
 ### Suite de Pruebas Obligatoria
 Ejecutar siempre tras cualquier modificación de código:

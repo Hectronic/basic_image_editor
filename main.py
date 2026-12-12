@@ -11,7 +11,7 @@ the Free Software Foundation, either version 3 of the License, or
 
 import sys
 
-_CLI_TRIGGERS = ("presets", "reveal", "plan", "redevelop-crops", "-h", "--help")
+_CLI_TRIGGERS = ("presets", "reveal", "plan", "redevelop-crops", "mcp", "-h", "--help")
 
 
 def main(argv=None):
@@ -21,6 +21,30 @@ def main(argv=None):
         from src.cli import main as cli_main
 
         sys.exit(cli_main(args))
+
+    # Extract optional GUI MCP flags before passing remaining args to Qt/files
+    mcp_enabled = False
+    mcp_port = 8765
+    qt_and_file_args = []
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "--mcp":
+            mcp_enabled = True
+        elif tok == "--mcp-port" and i + 1 < len(args):
+            try:
+                mcp_port = int(args[i + 1])
+            except ValueError:
+                pass
+            i += 1
+        elif tok.startswith("--mcp-port="):
+            try:
+                mcp_port = int(tok.split("=", 1)[1])
+            except ValueError:
+                pass
+        else:
+            qt_and_file_args.append(tok)
+        i += 1
 
     # Desktop PyQt6 GUI mode
     from PyQt6.QtWidgets import QApplication
@@ -35,14 +59,17 @@ def main(argv=None):
             Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
         )
 
-    app = QApplication([sys.argv[0], *args])
+    app = QApplication([sys.argv[0], *qt_and_file_args])
 
     window = ImageEditorApp()
     window.show()
 
+    if mcp_enabled:
+        window.enable_mcp_server(port=mcp_port)
+
     import os
 
-    for arg in args:
+    for arg in qt_and_file_args:
         if arg.startswith("-"):
             continue
         if os.path.isdir(arg):
