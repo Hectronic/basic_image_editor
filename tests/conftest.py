@@ -19,7 +19,13 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 @pytest.fixture(autouse=True)
 def isolate_custom_presets_path(tmp_path, monkeypatch):
     """Prevents pytest from writing test custom presets, preset prefs, or chat feedback logs into real user files."""
-    from src.processing import chat_feedback_store, preset_engine, preset_recommender
+    from src.processing import chat_feedback_store, library_store, preset_engine, preset_recommender
+
+    monkeypatch.setattr(
+        library_store,
+        "DEFAULT_LIBRARY_PATH",
+        str(tmp_path / "test_library.json"),
+    )
 
     monkeypatch.setattr(
         preset_engine,

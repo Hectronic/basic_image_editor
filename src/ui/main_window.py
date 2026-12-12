@@ -44,6 +44,7 @@ from src.processing.export_formats import (
     get_export_format,
     resolve_format_from_path,
 )
+from src.processing.library_store import PhotoLibraryStore
 from src.processing.photo_versions import PhotoVersionStore
 from src.processing.preset_engine import (
     PRESET_CATEGORY_ICONS,
@@ -103,6 +104,7 @@ class ImageEditorApp(QMainWindow):
         self._folder_edit_recipes: dict[str, dict] = {}
         self._copied_develop_recipe: dict | None = None
         self.version_store = PhotoVersionStore()
+        self.library_store = PhotoLibraryStore()
         self.preference_store = PreferenceDatasetStore()
         self.preset_prefs = PresetPrefsStore()
         self._active_export_worker: ExportImageWorker | None = None
@@ -118,8 +120,12 @@ class ImageEditorApp(QMainWindow):
         self._guide_menu_actions: dict[str, QAction] = {}
         self._menu_center_guides_act: QAction | None = None
         self._menu_pin_guides_act: QAction | None = None
+        self._mcp_controller = None
+        self._mcp_server = None
+        self._mcp_port: int = 8765
         self._filters_menu: QMenu | None = None
         self._recents_menu: QMenu | None = None
+        self._recent_folders_menu: QMenu | None = None
         self.setAcceptDrops(True)
 
         # Central Tabs
@@ -218,6 +224,18 @@ class ImageEditorApp(QMainWindow):
         save_version_act.setToolTip("Guardar versión no destructiva (preset, ajustes y recorte) sin exportar archivo (Ctrl+Shift+S)")
         save_version_act.triggered.connect(self.save_current_photo_version)
         self.actions["save_version"] = save_version_act
+
+        toggle_fav_act = QAction("☆ Favorita", self)
+        toggle_fav_act.setCheckable(True)
+        toggle_fav_act.setShortcut("Ctrl+D")
+        toggle_fav_act.setToolTip("Marcar o desmarcar la foto activa como favorita (Ctrl+D)")
+        toggle_fav_act.triggered.connect(self.toggle_current_favorite)
+        self.actions["toggle_favorite"] = toggle_fav_act
+
+        add_album_act = QAction("📚 Añadir a Álbum...", self)
+        add_album_act.setToolTip("Añadir la foto activa a un álbum o crear uno nuevo")
+        add_album_act.triggered.connect(self.add_current_to_album)
+        self.actions["add_to_album"] = add_album_act
 
         batch_act = QAction("📂 Revelado en Lote RAW...", self)
         batch_act.setToolTip("Revelar sesión o lote de fotos RAW 24MP en paralelo (mismo motor que el CLI)")
@@ -375,6 +393,17 @@ class ImageEditorApp(QMainWindow):
         chat_ia_act.triggered.connect(self.open_ai_chat)
         self.actions["chat_ia"] = chat_ia_act
 
+        mcp_toggle_act = QAction("🌐 Activar Servidor MCP", self)
+        mcp_toggle_act.setCheckable(True)
+        mcp_toggle_act.setToolTip("Activar/detener servidor MCP local (127.0.0.1) para controlar el editor desde una IA externa")
+        mcp_toggle_act.triggered.connect(self.toggle_mcp_server)
+        self.actions["mcp_toggle"] = mcp_toggle_act
+
+        mcp_config_act = QAction("⚙️ Configurar MCP (IA Externa)...", self)
+        mcp_config_act.setToolTip("Ver estado, puerto y configuración JSON del servidor MCP")
+        mcp_config_act.triggered.connect(self.open_mcp_dialog)
+        self.actions["mcp_config"] = mcp_config_act
+
         # --- Domain 6: Vista, Navegación y Anotación ---
         zoom_in_act = QAction(QIcon.fromTheme("zoom-in"), "+", self)
         zoom_in_act.setShortcut("Ctrl++")
@@ -528,6 +557,9 @@ class ImageEditorApp(QMainWindow):
         self._ai_menu.addAction(clean_ai_act)
         self._ai_menu.addSeparator()
         self._ai_menu.addAction(chat_ia_act)
+        self._ai_menu.addSeparator()
+        self._ai_menu.addAction(mcp_toggle_act)
+        self._ai_menu.addAction(mcp_config_act)
 
         # =====================================================================
         # 3. Unified 6-Domain Application Menu Bar
@@ -541,10 +573,15 @@ class ImageEditorApp(QMainWindow):
         file_menu.addAction(self.open_folder_act)
         self._recents_menu = file_menu.addMenu("🕒 Recientes")
         self._rebuild_recents_menu()
+        self._recent_folders_menu = file_menu.addMenu("📁 Carpetas recientes")
+        self._rebuild_recent_folders_menu()
         file_menu.addSeparator()
         file_menu.addAction(save_act)
         file_menu.addMenu(self._quick_export_menu)
         file_menu.addAction(save_version_act)
+        file_menu.addSeparator()
+        file_menu.addAction(toggle_fav_act)
+        file_menu.addAction(add_album_act)
         file_menu.addSeparator()
         file_menu.addAction(self.batch_act)
 
@@ -579,6 +616,9 @@ class ImageEditorApp(QMainWindow):
         ia_menu.addAction(clean_ai_act)
         ia_menu.addSeparator()
         ia_menu.addAction(chat_ia_act)
+        ia_menu.addSeparator()
+        ia_menu.addAction(mcp_toggle_act)
+        ia_menu.addAction(mcp_config_act)
 
         # Menu 6: Vista
         self._view_menu = menubar.addMenu("&Vista")
@@ -654,6 +694,8 @@ class ImageEditorApp(QMainWindow):
         )
 
         toolbar.addSeparator()
+        toolbar.addAction(toggle_fav_act)
+        toolbar.addAction(add_album_act)
 
         # Group 4 & 5: Revelado & IA
         toolbar.addAction(auto_reveal_act)
@@ -1597,6 +1639,101 @@ class ImageEditorApp(QMainWindow):
             act.triggered.connect(lambda _ch=False, p=path: self.create_editor_tab(p))
             self._recents_menu.addAction(act)
 
+    def _rebuild_recent_folders_menu(self):
+        if self._recent_folders_menu is None:
+            return
+        self._recent_folders_menu.clear()
+        folders = self.library_store.get_recent_folders() if hasattr(self, "library_store") else []
+        if not folders:
+            empty_act = QAction("(Sin carpetas recientes)", self)
+            empty_act.setEnabled(False)
+            self._recent_folders_menu.addAction(empty_act)
+            return
+        for entry in folders[:10]:
+            fpath = entry.get("path") or ""
+            label = entry.get("name") or os.path.basename(fpath) or fpath
+            act = QAction(f"📁 {label}", self)
+            act.setToolTip(fpath)
+            act.triggered.connect(lambda _ch=False, p=fpath: self.open_folder(p))
+            self._recent_folders_menu.addAction(act)
+
+    def refresh_start_pages(self):
+        self._rebuild_recents_menu()
+        self._rebuild_recent_folders_menu()
+        for i in range(self.tabs.count()):
+            w = self.tabs.widget(i)
+            if isinstance(w, StartPageWidget):
+                w.refresh_library()
+
+    def _save_tab_library_edit(self, tab: EditorTab | None) -> None:
+        if not isinstance(tab, EditorTab) or not tab.model.filepath:
+            return
+        if not hasattr(self, "library_store"):
+            return
+        if tab.model.has_edits():
+            recipe = tab.model.export_edit_recipe(include_geometry=True)
+            self.library_store.save_photo_edit(tab.model.filepath, recipe)
+        else:
+            self.library_store.clear_photo_edit(tab.model.filepath)
+
+    def _sync_favorite_action(self) -> None:
+        act = self.actions.get("toggle_favorite")
+        if act is None:
+            return
+        current = self.tabs.currentWidget()
+        if not isinstance(current, EditorTab) or not getattr(current.model, "filepath", None):
+            act.setEnabled(False)
+            act.setChecked(False)
+            act.setText("☆ Favorita")
+            return
+        act.setEnabled(True)
+        is_fav = self.library_store.is_favorite(current.model.filepath)
+        act.blockSignals(True)
+        act.setChecked(is_fav)
+        act.setText("★ Favorita" if is_fav else "☆ Favorita")
+        act.blockSignals(False)
+
+    def toggle_current_favorite(self) -> None:
+        current = self.tabs.currentWidget()
+        if not isinstance(current, EditorTab) or not getattr(current.model, "filepath", None):
+            return
+        new_state = self.library_store.toggle_favorite(current.model.filepath)
+        self._sync_favorite_action()
+        self.refresh_start_pages()
+        msg = "★ Añadida a Favoritas" if new_state else "☆ Quitada de Favoritas"
+        self.statusBar().showMessage(f"{msg}: {os.path.basename(current.model.filepath)}", 3000)
+
+    def add_current_to_album(self) -> None:
+        current = self.tabs.currentWidget()
+        if not isinstance(current, EditorTab) or not getattr(current.model, "filepath", None):
+            return
+        fpath = current.model.filepath
+        albums = self.library_store.list_albums()
+        choices = [f"{a.get('name')} ({len(a.get('photos') or [])})" for a in albums]
+        choices.append("+ Crear nuevo álbum...")
+        selected, ok = QInputDialog.getItem(
+            self,
+            "Añadir a Álbum",
+            f"Elige un álbum para «{os.path.basename(fpath)}»:",
+            choices,
+            0,
+            False,
+        )
+        if not ok or not selected:
+            return
+        if selected == "+ Crear nuevo álbum...":
+            name, ok_name = QInputDialog.getText(self, "Nuevo Álbum", "Nombre del álbum:")
+            if not ok_name or not name.strip():
+                return
+            alb = self.library_store.create_album(name.strip(), initial_photos=[fpath])
+            self.statusBar().showMessage(f"📚 Añadida al nuevo álbum «{alb['name']}»", 3000)
+        else:
+            idx = choices.index(selected)
+            alb = albums[idx]
+            self.library_store.add_photo_to_album(alb["id"], fpath)
+            self.statusBar().showMessage(f"📚 Añadida al álbum «{alb['name']}»", 3000)
+        self.refresh_start_pages()
+
     def _build_labeled_slider(
         self,
         parent_layout,
@@ -1901,9 +2038,10 @@ class ImageEditorApp(QMainWindow):
         )
 
     def open_start_page(self):
-        start_page = StartPageWidget(self.recent_files)
+        start_page = StartPageWidget(self.recent_files, library_store=self.library_store)
         start_page.file_opened.connect(self.handle_file_opened)
         start_page.folder_opened.connect(self.handle_folder_opened)
+        start_page.library_changed.connect(self.refresh_start_pages)
         index = self.tabs.addTab(start_page, "Inicio")
         self.tabs.setCurrentWidget(start_page)
         self.tabs.tabBar().setTabButton(index, QTabBar.ButtonPosition.RightSide, None)
@@ -1932,6 +2070,8 @@ class ImageEditorApp(QMainWindow):
         if not folder_path or not os.path.isdir(folder_path):
             return 0
         count = self.folder_dock.load_folder(folder_path, recursive=recursive)
+        self.library_store.record_recent_folder(folder_path, photo_count=count)
+        self.refresh_start_pages()
         self.folder_dock.setVisible(True)
         self.toggle_folder_dock_act.blockSignals(True)
         self.toggle_folder_dock_act.setChecked(True)
@@ -1990,6 +2130,7 @@ class ImageEditorApp(QMainWindow):
             self._folder_edit_recipes.pop(abs_path, None)
         if hasattr(self, "folder_dock"):
             self.folder_dock.set_photo_edited(abs_path, edited)
+        self._save_tab_library_edit(tab)
 
     def open_folder_photo(self, file_path: str) -> bool:
         """
@@ -2031,6 +2172,10 @@ class ImageEditorApp(QMainWindow):
                 return False
 
             saved_recipe = self._folder_edit_recipes.get(target_abs)
+            if not saved_recipe:
+                saved_recipe = self.library_store.get_photo_recipe(target_abs)
+                if saved_recipe:
+                    self._folder_edit_recipes[target_abs] = saved_recipe
             if saved_recipe:
                 tab.model.apply_edit_recipe(
                     saved_recipe,
@@ -2142,9 +2287,82 @@ class ImageEditorApp(QMainWindow):
                 self.create_editor_tab(local_path)
 
     def closeEvent(self, event):
+        for i in range(self.tabs.count()):
+            w = self.tabs.widget(i)
+            if isinstance(w, EditorTab):
+                self._save_tab_library_edit(w)
+        self.disable_mcp_server()
         if hasattr(self, "folder_dock"):
             self.folder_dock.shutdown()
         super().closeEvent(event)
+
+    # ------------------------------------------------------------------
+    # MCP (Model Context Protocol) Server Integration
+    # ------------------------------------------------------------------
+
+    def is_mcp_running(self) -> bool:
+        return self._mcp_server is not None and self._mcp_server.is_running
+
+    def enable_mcp_server(self, port: int = 8765) -> str:
+        from src.mcp_server import DEFAULT_MCP_HOST, LocalMCPHttpServer
+        from src.ui.gui_mcp import GuiMCPController
+
+        if self.is_mcp_running():
+            return self._mcp_server.endpoint_url
+
+        self._mcp_port = int(port)
+        if self._mcp_controller is None:
+            self._mcp_controller = GuiMCPController(self)
+        self._mcp_server = LocalMCPHttpServer(
+            self._mcp_controller, host=DEFAULT_MCP_HOST, port=self._mcp_port
+        )
+        self._mcp_server.start()
+        self._mcp_port = self._mcp_server.port
+        act = self.actions.get("mcp_toggle")
+        if act is not None:
+            act.blockSignals(True)
+            act.setChecked(True)
+            act.setText(f"🟢 Servidor MCP activo (:{self._mcp_port})")
+            act.blockSignals(False)
+        self.statusBar().showMessage(
+            f"🟢 Servidor MCP activo en {self._mcp_server.endpoint_url}", 5000
+        )
+        logger.info("MCP HTTP/SSE server started at %s", self._mcp_server.endpoint_url)
+        return self._mcp_server.endpoint_url
+
+    def disable_mcp_server(self) -> None:
+        if self._mcp_server is not None:
+            self._mcp_server.stop()
+            self._mcp_server = None
+        act = self.actions.get("mcp_toggle")
+        if act is not None:
+            act.blockSignals(True)
+            act.setChecked(False)
+            act.setText("🌐 Activar Servidor MCP")
+            act.blockSignals(False)
+        if self.isVisible():
+            self.statusBar().showMessage("⚪ Servidor MCP detenido", 3000)
+
+    def toggle_mcp_server(self, checked: bool | None = None) -> None:
+        target = (not self.is_mcp_running()) if checked is None else bool(checked)
+        if target:
+            try:
+                self.enable_mcp_server(port=self._mcp_port)
+            except Exception as exc:
+                self.disable_mcp_server()
+                QMessageBox.warning(
+                    self,
+                    "Error al iniciar Servidor MCP",
+                    f"No se pudo abrir el servidor MCP en el puerto {self._mcp_port}:\n{exc}",
+                )
+        else:
+            self.disable_mcp_server()
+
+    def open_mcp_dialog(self) -> None:
+        from src.ui.gui_mcp import MCPServerDialog
+
+        dlg = MCPServerDialog(self, parent=self)
+        dlg.exec()
 
     def open_image_dialog(self):
         file_filter = (
@@ -2169,6 +2387,18 @@ class ImageEditorApp(QMainWindow):
     def create_editor_tab(self, file_path):
         tab = EditorTab()
         if tab.load_image(file_path):
+            saved_recipe = self.library_store.get_photo_recipe(file_path)
+            if saved_recipe:
+                tab.model.apply_edit_recipe(
+                    saved_recipe,
+                    include_geometry=True,
+                    push_history=True,
+                    description="Cambios recordados restaurados",
+                    reset_base=True,
+                )
+                tab.update_canvas()
+                tab.canvas.set_shapes_ref(tab.model.shapes)
+
             filename = os.path.basename(file_path)
             index = self.tabs.addTab(tab, filename)
             self.tabs.setCurrentIndex(index)
@@ -2176,8 +2406,10 @@ class ImageEditorApp(QMainWindow):
 
             tab.history_updated.connect(lambda: self.update_history_ui(tab))
             self._wire_tab_canvas_callbacks(tab)
+            self._sync_all_panels_from_tab(tab)
             self.update_history_ui(tab)
             self.refresh_reveal_panels(tab)
+            self._sync_favorite_action()
             return tab
         else:
             QMessageBox.warning(self, "Error", "Failed to load image.")
@@ -2373,21 +2605,24 @@ class ImageEditorApp(QMainWindow):
         self.recent_files.insert(0, path)
         self.recent_files = self.recent_files[:10]
         self.save_recents()
-        self._rebuild_recents_menu()
-
-        for i in range(self.tabs.count()):
-            widget = self.tabs.widget(i)
-            if isinstance(widget, StartPageWidget):
-                widget.add_recent(path)
-                break
+        self.library_store.record_recent_file(path)
+        self.refresh_start_pages()
 
     def load_recents(self):
         import json
+        lib_recents = self.library_store.get_recent_files() if hasattr(self, "library_store") else []
+        if lib_recents:
+            return lib_recents[:10]
         recents_path = os.path.expanduser("~/.image_editor_recents.json")
         if os.path.exists(recents_path):
             try:
                 with open(recents_path, "r") as f:
-                    return json.load(f)
+                    loaded = json.load(f)
+                if isinstance(loaded, list):
+                    for p in reversed(loaded[:10]):
+                        if p and hasattr(self, "library_store"):
+                            self.library_store.record_recent_file(p)
+                    return loaded
             except Exception as e:
                 logger.warning(f"Failed to load recent files: {e}")
                 return []
@@ -2410,6 +2645,8 @@ class ImageEditorApp(QMainWindow):
         if widget is self._folder_session_tab:
             self._persist_tab_recipe(widget)
             self._folder_session_tab = None
+        elif isinstance(widget, EditorTab):
+            self._save_tab_library_edit(widget)
 
         self.tabs.removeTab(index)
         if self.tabs.count() == 0:
@@ -2424,6 +2661,7 @@ class ImageEditorApp(QMainWindow):
 
         if self._filters_menu is not None:
             self._filters_menu.setEnabled(is_editor)
+        self._sync_favorite_action()
         for btn in (
             self._btn_tb_save,
             self._btn_tb_crop,
@@ -3758,6 +3996,7 @@ class ImageEditorApp(QMainWindow):
 
             self.actions["undo"].setEnabled(active_idx > 0)
             self.actions["redo"].setEnabled(len(tab.model.redo_stack) > 0)
+            self._save_tab_library_edit(tab)
             self._persist_tab_recipe(tab)
         finally:
             self._updating_history_ui = False
